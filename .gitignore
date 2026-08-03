@@ -60,3 +60,9 @@ fastlane/report.xml
 fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
+
+# Finder
+.DS_Store
+
+# CodeGraph runtime state (keep .codegraph/.gitignore tracked)
+.codegraph/daemon.*
