@@ -2,7 +2,7 @@
 
 > 状态：基础实现已完成并通过测试。本文既记录已经落地的首版合同，也保留后续 Review 不得悄悄改变的所有权和行为边界。
 
-相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Network 实施方案](Network.md) · [Decoding 实施方案](Decoding.md)
+相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Network 技术架构](../Architecture/Network.md) · [Decoding 实施方案](Decoding.md)
 
 ## 目标与边界
 
@@ -17,7 +17,7 @@ Work Pool 是 Iris 内部的共享工作协调器。它只回答四个问题：
 
 ```text
 Network
-└── WorkPool<RequestWorkIdentity, NetworkDataOutput>
+└── WorkPool<ImageNetworkRequestIdentity, NetworkDataOutput>
 
 Decoding
 └── WorkPool<DecodeWorkIdentity, ImageContainer>
@@ -60,7 +60,7 @@ struct WorkSubscription<Output: Sendable>: ~Copyable, Sendable {
 
 - `Key` 必须在进入 Pool 前完成构造；Pool 不接受 `Key?`，也不决定“无 Key 是否合并”。
 - `Key` 的 equality 与 hash 必须从 subscribe 开始到对应 Entry 完全移除始终稳定。`Hashable & Sendable` 本身不保证这一点；上层必须传入不可变 snapshot，不能擦除一个会原地改变哈希字段的引用对象。
-- 无 Identity 的工作由调用方直接执行，不进入 Pool。
+- Network Identity 不可空；不能共享的网络请求使用 `.unique()`，仍由 Pool 统一管理 generation、取消和结果交付。
 - `operation` 只在创建新 Entry 时使用。命中已有 Entry 时，后到的 `operation` 必须被忽略，不能替换正在执行的工作。
 - Subscription 是 single-consume 的 noncopyable 值，不能被复制后由多个 Task 竞争同一个 stream。`value()` 或 `cancel()` 消费它；直接丢弃时 deinit 路径也必须安排 unsubscribe。
 - Subscription 只交付一次成功或失败终值。内部使用单元素 `AsyncThrowingStream` 管理 continuation、Task cancellation 和 termination；这不把工作虚构成领域多值流。
@@ -206,14 +206,11 @@ remove last consumer
 
 ## 与 Network 和 Decoding 的关系
 
-Network 负责生成 `RequestWorkIdentity?`：
-
-- 有 Identity：使用 Request Work Pool；
-- 无 Identity：直接执行 Provider operation。
+Network 负责生成不可空的 `ImageNetworkRequestIdentity`，并始终使用 Request Work Pool。稳定相等的 Identity 共享 Entry；`.unique()` 为一次请求建立不会与其他请求相等的短生命周期 Entry。
 
 Request Work Pool 的 `Output` 不是 Provider 裸返回的 `ImageNetworkResponse`，而是 Pipeline 网络阶段内部的 `NetworkDataOutput`。新 Entry 的 operation 在成功后生成一次 `EncodedDataWorkIdentity`，把它与响应 bytes 绑定，再由 Pool 将同一输出分发给全部 Consumer。这个细节保证共享一次网络工作的 Consumer 能继续共享 Decode Work；Work Pool 自己仍不理解或生成该领域 Identity。
 
-Decoding 负责在进入 Pool 前生成完整的 `DecodeWorkIdentity`。只要 Identity 存在，Decoding 使用自己的 Decode Work Pool；它不复用 `RequestWorkIdentity`，但会消费 Pipeline Network stage 与 bytes 一起交付的 `EncodedDataWorkIdentity`。
+Decoding 负责在进入 Pool 前生成完整的 `DecodeWorkIdentity`。它使用自己的 Decode Work Pool，不复用 `ImageNetworkRequestIdentity`，但会消费 Pipeline Network stage 与 bytes 一起交付的 `EncodedDataWorkIdentity`。
 
 Work Pool 不认识两种 Identity 的内部组成，也不允许一边读取另一边的 Entry。
 

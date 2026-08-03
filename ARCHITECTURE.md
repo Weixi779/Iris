@@ -65,59 +65,51 @@ Latte 可以继续独立发展。Iris Core 当前不计划强制依赖 Latte；�
 
 Iris 的顶层图片来源是 `URL`，而不是调用方预先构造的 `URLRequest`。`URL` 表达要加载的图片资源；最终 `URLRequest` 是网络层根据资源和当前运行环境生成的执行产物。
 
-网络自定义分为“请求构造”和“网络传输”两个可独立替换的能力。配置完成的 Network Provider（最终命名待定）组合这两个能力，并作为一个稳定依赖传入 Pipeline；当前不引入第三个 Attempt 层级。
+网络自定义不再拆成公共的“请求构造”与“网络传输”插槽。配置完成的 `ImageNetworkProvider` 完整拥有请求准备、Identity、执行与响应转换，并作为一个稳定依赖传入 Pipeline；当前不引入第三个 Attempt 层级。
 
-### 请求构造
+### 单一 Network Provider
 
-请求构造发生在每次加载期间，负责从 `URL` 和不可变的请求上下文异步生成最终 `URLRequest`：
+Network 只保留一个公共替换边界：`ImageNetworkProvider`。每次加载时，Provider 从最终 URL 与自己的配置、认证和请求上下文异步准备一个闭包型 `ImageNetworkRequest`：
 
-- Iris 首版内置实现固定使用 GET，不提供 HTTP body；
-- URL 中的完整 query 是资源地址的一部分，CDN 尺寸等参数无需额外抽象；
-- 请求构造可以异步添加 Token、Header 和签名，也可以调整最终 URL；
-- 图片资源的 signature 表达资源版本，不属于 HTTP 请求本身，也不会自动成为网络合并身份；
-- 请求描述必须不可变、`Sendable`、可重复执行，不能持有已经消费过的流、Task 或其他一次性状态。
+```text
+URL
+→ Provider.request(for:)
+→ Request（RequestIdentity + cold operation）
+→ Work Pool
+→ operation
+→ Response（Data + URLResponse?）
+```
 
-默认请求构造插槽不能修改 HTTP method 或注入 body。Iris 不提供一个表面上是 Request Modifier、实际上能够把内置 GET Provider 偷换成 POST 的入口，否则 POST 会不明确地继承 GET 的缓存、任务合并和失败语义。
+Provider 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 Work Pool 选中的 operation 开始。冷执行是 Provider 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
 
-### 网络传输
+Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。当前 Work Pool 只需要 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
 
-网络传输是长生命周期能力，负责：
+Iris 不再公开 RequestBuilder 或 Transport 协议。它们确实能提供局部替换与复用，但当前没有真实生产消费者证明这些能力值得成为公共架构；需要认证 GET、POST、Alamofire、自定义 Session/Delegate、响应解密或私有协议时，实现完整 Provider。自定义 Provider 交付标准 encoded `Data` 后，结果重新进入统一的缓存、Decode、Process 与 UI Pipeline。
 
-- 持有其底层传输客户端及配置；
-- 执行已经构造完成的 URLRequest；
-- 管理网络任务、Response、Data、Progress、Cancellation 和底层传输生命周期。
+### IrisNetworkProvider 与内部 IrisSessionTransport
 
-网络传输不解释 URL、Header、Token 或 Merge Key 的业务含义。只修改请求构造规则不应要求接管 URLSession；需要特殊 Session、认证、重定向或 metrics Delegate 时，实现完整 `ImageNetworkTransport`，仍不必重写请求构造。
+`IrisNetworkProvider` 是固定 GET 的默认实现。它使用完整 URL 作为默认 Request Identity，关闭 URL Cache、Cookie/Credential Storage 和 additional headers，并在 operation 内执行 HTTP 2xx 验证。
 
-Iris 内置 `URLSession` Transport 只接受配置快照、delegate queue 与资源上限，由它创建并拥有 Session 和内部 chunk delegate。它不接受外部现成 `URLSession` 或调用方提供的 Delegate；内部 delegate 必须独占 response、Data chunk、完成与取消桥接的回调所有权，才能提供一致的累计字节准入和生命周期语义。task 创建登记与 shutdown 的 closed transition 必须线性化；shutdown 先拒绝新工作并完成所有已登记 operation，再 invalidate Session，不能让取消完成回调落在 operation 登记之前。
+默认 Provider 内部持有一个引用语义的 `IrisSessionTransport`。每次 operation 创建一个 task-specific `IrisResponseCollector`，由它接收该请求的 response、chunk 和 completion；Session 不维护 Task Registry，也不承担请求级终态路由。这两个具体类型保留为 internal 默认实现，不成为公共 Transport 插槽。
 
-Iris 自己提供的默认 Transport 必须在累计响应 bytes 的位置实施配置完成的单响应上限：`Content-Length` 只用于提前拒绝，实际累计量才是最终裁决；超限立即取消底层任务，不返回部分 Data，也不创建下游 Work Identity。该边界不扩张为跨并发请求的总内存预算，自定义 Transport/Provider 则负责自己的流式准入。
+Provider 长期持有 transport；返回的 Request operation 也强持有它，因此 Provider 被释放后存活 operation 仍可完成。每个 URLSessionTask 在完成前强持有自己的 Collector，请求完成后自然释放；当前没有确定性手动关闭的真实消费者，因此不提供 internal 或 public shutdown 生命周期。
 
-### 完整 Network Provider 替换
-
-配置完成的 Network Provider 组合请求构造与网络传输。需要 POST、Moira、Alamofire、响应解密、特殊认证或私有协议的二次封装，可以替换其中一个能力或提供完整实现，并自行拥有超出 Iris 内置 GET 合同的请求与传输语义。
-
-自定义 Provider 向 Iris 交付标准化的 encoded `Data` 后，结果重新进入统一的二级缓存、Decode、Process、一级缓存与 UI Pipeline。Iris 因此不原生承诺 POST，却不会封死非 GET 数据来源。
+默认 transport 必须在累计响应 bytes 的位置实施配置完成的单响应上限：`Content-Length` 只用于提前拒绝，实际累计量才是最终裁决；超限立即取消底层任务，不返回部分 Data，也不创建下游 Work Identity。该边界不扩张为跨并发请求的总内存预算；自定义 Provider 负责自己的流式准入和取消桥接。
 
 ### 网络请求合并
 
-网络任务合并发生在最终请求构造完成之后、Transport 真正开始执行之前。合并层位于 Transport 之上，因此替换 URLSession 或整个传输实现时仍可以复用 Iris 的 Consumer 分发、取消和优先级能力。
+网络任务合并发生在 Provider 完成 Request 准备之后、Request operation 真正开始执行之前。Request 同时携带一个不可空的 `ImageNetworkRequestIdentity`。
 
-请求构造结果在概念上同时携带最终请求与一个可选 Merge Key；具体 Swift 类型和名称留到实施阶段决定。
-
-- Iris 自己创建的无 Cookie Storage、Credential Storage、URL Cache、Session additional headers 或自定义 URLProtocol 的 stateless GET 组合，按当前 Provider/Pipeline scope 内的完整最终 URL 自动提供 Merge Key；
-- 自定义请求默认不提供 Merge Key，因此绕过 Request Work Pool，独立执行；
-- 自定义 Request Builder 与 Iris-owned stateless Transport 组合时可以显式提供 Merge Key，从而加入 Iris 的网络工作合并；
-- 任意 Builder 与自定义 Transport 的 convenience 组合都会把候选 Key 收窄为无 Key；需要特殊 Session/Delegate 时由该自定义 Transport 完整拥有其语义，完整自定义 Provider 则可以在把全部响应差异快照进 Key 后自行决定是否合并；
-- 不需要为“不合并”生成 UUID。没有 Key 本身就表示创建独立工作；
-- 请求构造侧负责快照 URL、Header、Token、Method 与 Body 等请求级差异；配置完成的 Provider 是 Key 承诺的最终作者，因为只有它同时知道 Session、Delegate 与 Transport 的隐藏状态；
+- Iris 自己创建的无 Cookie Storage、Credential Storage、URL Cache、Session additional headers 或自定义 URLProtocol 的 stateless GET 组合，按当前 Provider/Pipeline scope 内的完整最终 URL提供 Identity；
+- Provider 负责根据 URL、Header、Token、Method、Cookie、认证和底层配置等完整响应语义生成 Identity；
+- 无法稳定快照动态响应状态时，每次请求构造必须使用 `ImageNetworkRequestIdentity.unique()`；每次调用产生新的进程内身份，因此仍进入 Work Pool，但不会加入其他工作；
+- 所有 Provider 都必须发布稳定 Identity 或每次使用 `.unique()`，不存在无 Identity 的 direct-send 路径；
 - Merge Key 必须捕获不可变快照，并在对应 Work Entry 生命周期内保持 equality/hash 稳定；`Hashable & Sendable` 不会自动让可变引用状态满足这一点；
-- Transport 只消费最终请求，不推断或修改 Merge Key；
 - Iris 不自动序列化或哈希任意 URLRequest 来推导合并关系。
 
-两个 Merge Key 相等，表示两个同时进行的网络请求可以安全共享同一份响应 Data。这是一项由 Key 提供者承担的等价性承诺。Merge Key 只服务进行中的网络工作，不自动充当资源 signature、二级数据缓存 Key、Decode Key 或最终图片缓存 Key。
+两个 Request Identity 相等，表示两个同时进行的请求通过这个已配置 Provider 执行时，可以安全共享同一份响应 Data。这是一项由 Provider 生成并承担的等价性承诺。Identity 只服务进行中的网络工作，不自动充当资源 signature、二级数据缓存 Key、Decode Key 或最终图片缓存 Key。
 
-用户提供的资源 Id 或缓存 Key 不能自动授权 Iris 合并网络执行。自定义请求若希望合并，必须由 Request Builder 显式提供候选 Key，并由配置完成的 Provider 按 Transport safety policy 保留；使用自定义 Transport 时则由完整 Provider 明确承担这项承诺。
+用户提供的资源 Id 或缓存 Key 不能自动授权 Iris 合并网络执行。Iris 不检查自定义 Provider 的隐藏状态，也不验证用户 Identity 是否正确；安全默认由内置 Provider 负责，自定义 Provider 的正确性由实现者负责。
 
 ### 不设计 Attempt
 
@@ -126,7 +118,7 @@ Iris 不提供 Attempt、RetryPolicy 或 RetryStrategy：
 - UI 或上层封装收到失败结果及原始 ImageRequest 后，可以再次执行完整请求；
 - 再次执行会重新检查缓存，并在满足内置 GET 合并条件时参与新一轮工作合并；
 - 重试次数、退避、用户点击重试等属于调用方策略；
-- 连接恢复、协议级重传等透明行为属于 Network Provider、URLSession 等底层传输实现。
+- 连接恢复、协议级重传等透明行为属于 Network Provider、URLSession 等底层实现。
 
 同一个 ImageRequest 再次执行是一轮新的 Load，不是旧 Load 中公开可见的第二次 Attempt。
 
@@ -294,14 +286,14 @@ ImageProcessor 是否继续作为独立公共插槽、它与 Decoder 的阶段�
 
 - 同一份网络、解码或处理工作应能够按合适的阶段合并，而不是让每个 View 重复执行。
 - Iris 明确区分四类身份，不能复用一个万能 Key：
-  - `RequestWorkIdentity` 只服务当前进程中正在执行的网络工作；内置 GET 由安全的默认 Provider 生成，自定义请求必须显式提供，否则不参与 Request Pool；
+  - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Request Pool；
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
   - 最终 Image Cache Identity 服务 `PlatformImage` 缓存，由稳定资源/缓存身份、Decode Context、Decoder scope 与 Processor 等结果语义构造；它不包含临时 encoded token。
 - `DecodeWorkIdentity` 与未来 `ProcessWorkIdentity` 是由临时 `EncodedDataWorkIdentity` 加阶段结果语义形成的 Work Key，整体都不可持久化。
 - 二级 Store 命中后，只有原子 snapshot revision 或一次共享读取 operation 能签发可复用的 `EncodedDataWorkIdentity`；单独的 Data Cache Key 永远不能授权 Decode Work 合并。
 - 用户提供的资源 Id 或缓存 Key 只能参与持久数据或图片身份，不能声明两个网络执行等价，也不能伪造 encoded snapshot 相等。
-- 自定义 Network Provider，包括内部使用 POST 的实现，没有 Merge Key 时不参与 Iris 的网络任务合并；显式提供 Merge Key 时可以复用相同的 Work Pool。无论是否合并，它返回 Data 后都可参与下游缓存、Decode 和 Process 的共享工作。
+- 自定义 Network Provider，包括内部使用 POST 的实现，必须选择稳定 Request Identity 或 `.unique()`；无论是否与其他请求合并，它返回 Data 后都可参与下游缓存、Decode 和 Process 的共享工作。
 - 合并后的工作需要向多个 Consumer 分发结果和进度。
 - Consumer 可以独立取消；只有没有 Consumer 继续需要结果时，底层共享工作才应结束。
 - 预取图片变为可见图片、或高优先级 Consumer 加入共享工作时，可能需要动态提升优先级；Consumer 离开后的具体降级策略尚未冻结。
@@ -387,7 +379,7 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 - 将 animated 结果中的 `image` 单独作为终态写入一级图片缓存；
 - 强制使用 HTTP Cache；
 - 在通用 Cache 协议中强制 TTL、TTI、LRU 或某一种淘汰策略；
-- 在内置 HTTP Provider 中提供 POST、HTTP body 或其他非 GET 请求语义；
+- 在 `IrisNetworkProvider` 中提供 POST、HTTP body 或其他非 GET 请求语义；
 - 允许普通 Request Modifier 改变内置 Provider 的 HTTP method；
 - 自动分析、序列化或哈希任意 URLRequest 来推导网络合并关系；
 - 将网络 Merge Key 自动复用为资源 signature、缓存 Key、Decode Key 或图片身份；

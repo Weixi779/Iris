@@ -2,7 +2,7 @@
 
 > 状态：实施中。当前 foundation checkpoint 已完成 Decoder 插件链、严格 Decode Work Identity、ImageIO 静态解码与 GIF 动画；SVG、APNG/WebP/HEICS 动画及公开 `ImagePipeline` 仍未完成。
 
-相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Work Pool 实施方案](WorkPool.md) · [Network 实施方案](Network.md)
+相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Work Pool 实施方案](WorkPool.md) · [Network 技术架构](../Architecture/Network.md)
 
 ## 当前实施检查点
 
