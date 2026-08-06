@@ -60,7 +60,7 @@ struct WorkSubscription<Output: Sendable>: ~Copyable, Sendable {
 
 - `Key` 必须在进入 Pool 前完成构造；Pool 不接受 `Key?`，也不决定“无 Key 是否合并”。
 - `Key` 的 equality 与 hash 必须从 subscribe 开始到对应 Entry 完全移除始终稳定。`Hashable & Sendable` 本身不保证这一点；上层必须传入不可变 snapshot，不能擦除一个会原地改变哈希字段的引用对象。
-- Network Identity 不可空；不能共享的网络请求使用 `.unique()`，仍由 Pool 统一管理 generation、取消和结果交付。
+- Network Identity 不可空；不能共享的网络请求使用 `.unique()`，仍由 Pool 统一管理 Entry 生命周期、取消和结果交付。
 - `operation` 只在创建新 Entry 时使用。命中已有 Entry 时，后到的 `operation` 必须被忽略，不能替换正在执行的工作。
 - Subscription 是 single-consume 的 noncopyable 值，不能被复制后由多个 Task 竞争同一个 stream。`value()` 或 `cancel()` 消费它；直接丢弃时 deinit 路径也必须安排 unsubscribe。
 - Subscription 只交付一次成功或失败终值。内部使用单元素 `AsyncThrowingStream` 管理 continuation、Task cancellation 和 termination；这不把工作虚构成领域多值流。
@@ -70,21 +70,18 @@ struct WorkSubscription<Output: Sendable>: ~Copyable, Sendable {
 
 ```text
 entries: [Key: Entry]
-nextGeneration
 nextConsumerId
 
 Entry
-├── generation
+├── token
 ├── underlyingTask
-├── launchPriority
 └── consumers: [ConsumerId: Continuation]
 ```
 
-- `generation` 区分同 Key 的不同执行代际。
+- `token` 是每次创建 Entry 时生成的私有引用身份，用对象恒等关系区分同 Key 的不同执行实例。它只需在旧回调仍可能到达期间保持唯一，不递增、不持久化，也不进入领域 Identity。
 - `ConsumerId` 只在当前 Pool 实例内唯一，不是资源 Identity，也不对外持久化。
 - Actor 是 `entries`、Consumer 集合和清理顺序的唯一写入者。
 - `underlyingTask` 归 Entry 所有，而不是归第一个 Consumer 所有。
-- `launchPriority` 只记录创建底层 Task 时使用的值，不伪装成能够动态变化的 effective priority。
 - Entry 不保存领域对象之外的第二份可变状态镜像。
 
 ## 执行与隔离
@@ -97,7 +94,7 @@ Swift 6.2 下由一个 internal `@concurrent` runner 执行 `operation`，Pool �
 - 保留 Task cancellation、priority 和 task-local 传播；
 - 避免把执行器选择暴露为公共扩展点。
 
-Actor 创建 Task 后，在当前 Actor job 返回前完成 Entry 登记。Task 完成后只把 `Result<Output, Error>` 与 `(key, generation)` 送回 Actor；结果分发仍由 Actor 统一完成。
+Actor 创建 Task 后，在当前 Actor job 返回前完成 Entry 登记。Task 完成后只把 `Result<Output, Error>` 与 `(key, token)` 送回 Actor；结果分发仍由 Actor 统一完成。
 
 ## 状态转换
 
@@ -105,7 +102,7 @@ Actor 创建 Task 后，在当前 Actor job 返回前完成 Entry 登记。Task 
 
 ```text
 subscribe(key)
-→ 分配 generation 与 ConsumerId
+→ 创建 Entry token 并分配 ConsumerId
 → 创建 continuation
 → 创建 underlying Task
 → 写入 Entry
@@ -126,10 +123,10 @@ subscribe(same key)
 ### 工作完成
 
 ```text
-finish(key, generation, result)
+finish(key, token, result)
 → 查找 Entry
-→ generation 不匹配：忽略旧完成事件
-→ generation 匹配：先移除 Entry
+→ token 不是当前 Entry 的实例：忽略旧完成事件
+→ token 属于当前 Entry：先移除 Entry
 → 再向仍存活的 Consumer 发送终值并结束 stream
 ```
 
@@ -138,8 +135,8 @@ finish(key, generation, result)
 ### 单个 Consumer 取消
 
 ```text
-cancel(key, generation, consumerId)
-→ Entry 或 generation 已失效：幂等返回
+cancel(key, token, consumerId)
+→ Entry 已移除或 token 已失效：幂等返回
 → 移除该 Consumer
 → 结束其 continuation
 → Entry 仍有 Consumer：底层工作继续
@@ -151,7 +148,7 @@ cancel(key, generation, consumerId)
 
 - 最终检查已经观察到 Task cancellation：统一抛出 `CancellationError`，即使 Work Actor 已经发送、stream 已经缓冲了底层结果；
 - 最终检查选择终值后才发生的 cancellation 不追溯改写，即使 Swift 函数尚未完成最后几条返回指令；
-- cancellation path 在抛出前等待幂等的 Pool `cancel(key, generation, consumerId)` 完成，避免 `value()` 已结束而最后一个 Consumer 仍暂时留在 Entry 中；
+- cancellation path 在抛出前等待幂等的 Pool `cancel(key, token, consumerId)` 完成，避免 `value()` 已结束而最后一个 Consumer 仍暂时留在 Entry 中；
 - 终值已经从 `value()` 返回后发生的取消不追溯改写结果；
 - 显式 `cancel()` 返回时，该 Consumer 已经在 Work Pool Actor 上完成移除；
 - Actor 上的 `cancel`、stream termination 与 `finish` 仍然必须幂等，只能结束 continuation 一次。最终 cancellation check 只决定 Consumer 观察到什么，不重新插入 Entry，也不改变其他 Consumer 的结果。
@@ -166,10 +163,10 @@ Subscription 从注册开始就拥有 Consumer 的生命周期。调用方若暂
 remove last consumer
 → 先从 entries 移除 Entry
 → 再取消 underlying Task
-→ 后续旧 finish 因 generation/Entry 不匹配而被忽略
+→ 后续旧 finish 因 token/Entry 不匹配而被忽略
 ```
 
-移除后立即到来的同 Key 请求会创建新 generation，不会加入正在取消的旧 Task。
+移除后立即到来的同 Key 请求会创建带新 token 的 Entry，不会加入正在取消的旧 Task。
 
 `Task.cancel()` 是协作式信号，不承诺 operation 已经立刻停止。Network adapter 必须把信号传给 URLSessionTask；同步 ImageIO/CG 工作只能在可检查边界观察取消。测试验证取消信号与 Pool 状态，不用“函数已经瞬间退出”作为通用保证。
 
@@ -185,7 +182,7 @@ remove last consumer
 - cancellation 在 delivery check 后到达时保留已经选择的成功或失败；
 - `value()` 已返回后再取消不会改写已经观察到的成功或失败；
 - 完成与取消无论何种先后都只结束每个 continuation 一次；
-- 旧 generation 完成不能删除或完成新 generation；
+- 旧 Entry 的完成不能删除或完成同 Key 的新 Entry；
 - operation 同步式快速完成也不会早于 Entry 登记造成丢失；
 - Consumer 恢复后立即重入同 Key 时会得到新工作；
 - operation 成功和失败都清理 Entry；
@@ -217,9 +214,9 @@ Work Pool 不认识两种 Identity 的内部组成，也不允许一边读取另
 ## 实施顺序
 
 1. 实现单终值 `WorkSubscription` 及幂等取消；
-2. 实现 Actor Entry、generation 与 Consumer 登记；
+2. 实现 Actor Entry、引用 token 与 Consumer 登记；
 3. 实现 `@concurrent` operation runner 和完成回收；
-4. 覆盖合并、独立取消、最后取消与旧 generation 竞态；
+4. 覆盖合并、独立取消、最后取消与旧 Entry 回调竞态；
 5. 用两个不同的 Key/Output 测试实例证明泛型实现无领域耦合；
 6. Network 与 Decoding 再分别接入自己的实例。
 
