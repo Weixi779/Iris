@@ -13,11 +13,11 @@ extension CGImageSource {
     func decodedImage(
         at index: Int,
         descriptor: ImageDescriptor,
-        size: ImageDecodingSize?,
+        target: ResolvedPixelTarget?,
         configuration: ImageDecoderConfiguration
     ) throws -> CGImage {
         let orientedPixelSize = descriptor.orientedPixelSize
-        let outputPixelSize = orientedPixelSize.aspectFit(within: size)
+        let outputPixelSize = orientedPixelSize.aspectFit(within: target)
         try admitDecodedImageSize(
             outputPixelSize,
             configuration: configuration
@@ -62,7 +62,7 @@ extension CGImageSource {
                 height: UInt64(image.height)
             ),
             maximumDimension: outputPixelSize.maximumDimension,
-            size: size,
+            target: target,
             configuration: configuration
         )
         return image
@@ -72,7 +72,7 @@ extension CGImageSource {
 func validateDecodedImageSize(
     _ actual: PixelSize,
     maximumDimension: UInt64,
-    size: ImageDecodingSize?,
+    target: ResolvedPixelTarget?,
     configuration: ImageDecoderConfiguration
 ) throws {
     try admitDecodedImageSize(
@@ -85,9 +85,9 @@ func validateDecodedImageSize(
         throw ImageDecodingError.unexpectedOutputDimensions
     }
 
-    if let size {
-        guard actual.width <= size.maximumPixelWidth,
-              actual.height <= size.maximumPixelHeight
+    if let target {
+        guard actual.width <= target.width,
+              actual.height <= target.height
         else {
             throw ImageDecodingError.unexpectedOutputDimensions
         }

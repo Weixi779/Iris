@@ -42,9 +42,19 @@ public struct ImageDecoder: ImageDecoding {
     @concurrent
     public func decode(
         _ data: Data,
-        size: ImageDecodingSize?
+        target: CGSize?,
+        displayScale: CGFloat
     ) async throws -> ImageContainer? {
         try Task.checkCancellation()
+        let outputGeometry: ImageOutputGeometry
+        do {
+            outputGeometry = try ImageOutputGeometry(
+                target: target,
+                displayScale: displayScale
+            )
+        } catch {
+            throw ImageDecodingError(error)
+        }
         guard let (source, descriptor) = try Self.openSource(from: data) else {
             return nil
         }
@@ -56,12 +66,12 @@ public struct ImageDecoder: ImageDecoding {
         let decoded = try source.decodedImage(
             at: 0,
             descriptor: descriptor,
-            size: size,
+            target: outputGeometry.pixelTarget,
             configuration: configuration
         )
         let image = platformImage(
             from: decoded,
-            scale: size?.scale ?? 1
+            scale: outputGeometry.displayScale
         )
         try Task.checkCancellation()
 
@@ -74,13 +84,26 @@ public struct ImageDecoder: ImageDecoding {
         let animationSource = try IrisAnimationSource(
             data: data,
             descriptor: descriptor,
-            size: size,
+            outputGeometry: outputGeometry,
             configuration: configuration
         )
         return ImageContainer(
             image: image,
             animation: .animated(try AnyImageAnimationSource(animationSource))
         )
+    }
+}
+
+private extension ImageDecodingError {
+    init(_ error: ImageOutputGeometryError) {
+        self = switch error {
+        case .invalidTargetSize:
+            .invalidTargetSize
+        case .invalidDisplayScale:
+            .invalidDisplayScale
+        case .pixelDimensionsOverflow:
+            .targetPixelDimensionsOverflow
+        }
     }
 }
 

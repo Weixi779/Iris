@@ -12,7 +12,7 @@ import ImageIO
 actor AnimationFrameReader: ImageAnimationSession {
     private let data: Data
     private let descriptor: ImageDescriptor
-    private let size: ImageDecodingSize?
+    private let outputGeometry: ImageOutputGeometry
     private let configuration: ImageDecoderConfiguration
 
     private var source: CGImageSource?
@@ -20,12 +20,12 @@ actor AnimationFrameReader: ImageAnimationSession {
     init(
         data: Data,
         descriptor: ImageDescriptor,
-        size: ImageDecodingSize?,
+        outputGeometry: ImageOutputGeometry,
         configuration: ImageDecoderConfiguration
     ) {
         self.data = data
         self.descriptor = descriptor
-        self.size = size
+        self.outputGeometry = outputGeometry
         self.configuration = configuration
     }
 
@@ -43,7 +43,7 @@ actor AnimationFrameReader: ImageAnimationSession {
         let decoded = try source.decodedImage(
             at: index,
             descriptor: descriptor,
-            size: size,
+            target: outputGeometry.pixelTarget,
             configuration: configuration
         )
         try Task.checkCancellation()
@@ -57,7 +57,7 @@ actor AnimationFrameReader: ImageAnimationSession {
         return try ImageAnimationFrame(
             image: platformImage(
                 from: detached,
-                scale: size?.scale ?? 1
+                scale: outputGeometry.displayScale
             ),
             duration: GIFMetadata.frameDuration(at: index, in: source)
         )

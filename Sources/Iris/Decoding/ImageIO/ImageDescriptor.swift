@@ -136,20 +136,20 @@ struct PixelSize: Hashable, Sendable {
         return result
     }
 
-    func aspectFit(within size: ImageDecodingSize?) -> Self {
-        guard let size else { return self }
+    func aspectFit(within target: ResolvedPixelTarget?) -> Self {
+        guard let target else { return self }
 
-        let widthRatio = Double(size.maximumPixelWidth) / Double(width)
-        let heightRatio = Double(size.maximumPixelHeight) / Double(height)
+        let widthRatio = Double(target.width) / Double(width)
+        let heightRatio = Double(target.height) / Double(height)
         let ratio = min(1, widthRatio, heightRatio)
         guard ratio < 1 else { return self }
 
         let fittedWidth = min(
-            size.maximumPixelWidth,
+            target.width,
             max(1, UInt64((Double(width) * ratio).rounded(.down)))
         )
         let fittedHeight = min(
-            size.maximumPixelHeight,
+            target.height,
             max(1, UInt64((Double(height) * ratio).rounded(.down)))
         )
         return Self(validWidth: fittedWidth, height: fittedHeight)

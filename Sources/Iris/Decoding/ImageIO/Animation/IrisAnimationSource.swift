@@ -13,13 +13,13 @@ struct IrisAnimationSource: ImageAnimationSource {
 
     private let data: Data
     private let descriptor: ImageDescriptor
-    private let size: ImageDecodingSize?
+    private let outputGeometry: ImageOutputGeometry
     private let configuration: ImageDecoderConfiguration
 
     init(
         data: Data,
         descriptor: ImageDescriptor,
-        size: ImageDecodingSize?,
+        outputGeometry: ImageOutputGeometry,
         configuration: ImageDecoderConfiguration
     ) throws {
         guard descriptor.frameCount >= 2 else {
@@ -27,7 +27,7 @@ struct IrisAnimationSource: ImageAnimationSource {
         }
         self.data = data
         self.descriptor = descriptor
-        self.size = size
+        self.outputGeometry = outputGeometry
         self.configuration = configuration
         frameCount = descriptor.frameCount
         repetition = GIFMetadata.repetition(in: data)
@@ -37,7 +37,7 @@ struct IrisAnimationSource: ImageAnimationSource {
         AnimationFrameReader(
             data: data,
             descriptor: descriptor,
-            size: size,
+            outputGeometry: outputGeometry,
             configuration: configuration
         )
     }
