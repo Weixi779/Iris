@@ -1,0 +1,1468 @@
+//
+//  ImagePipelineCacheTests.swift
+//  IrisTests
+//
+//  Created by weixi on 2026/8/9.
+//
+
+import CoreGraphics
+import Foundation
+@testable import Iris
+import Testing
+
+@Suite("Image pipeline caching", .timeLimit(.minutes(1)))
+struct ImagePipelineCacheTests {
+    @Test("A Memory hit bypasses Data, Provider, and Decode")
+    func memoryHitBypassesRemainingPipeline() async throws {
+        let image = try TestImageFactory.platformImage()
+        let imageStore = CacheImageStore()
+        let imageCache = ImageCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: imageStore
+        )
+        let dataStore = CacheDataStore<String>(data: Data([0x01]))
+        let dataCache = ImageDataCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: dataStore
+        )
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(
+            outcome: .container(
+                ImageContainer(image: image, animation: .poster)
+            )
+        )
+        let request = try cacheRequest()
+        imageCache.insert(image, for: request)
+        imageStore.resetObservations()
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: imageCache,
+            dataCache: dataCache
+        )
+
+        let container = try await pipeline.image(for: request)
+
+        #expect(container.image === image)
+        #expect(isPoster(container.animation))
+        #expect(imageStore.valueCount == 1)
+        #expect(imageStore.insertCount == 0)
+        #expect(await dataStore.valueCount == 0)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+        #expect(await decoder.decodeCount == 0)
+    }
+
+    @Test("Equal Data hits share one read and one Decode")
+    func equalDataHitsShareReadAndDecode() async throws {
+        let keyCompared = CacheSignal()
+        let lookupStarted = CacheCountEvent(expectedCount: 1)
+        let releaseLookup = CacheSignal()
+        let dataStore = CacheDataStore<ObservedCacheKey>(
+            data: Data([0x01]),
+            lookupStarted: lookupStarted,
+            releaseLookup: releaseLookup
+        )
+        let dataCache = ImageDataCache(
+            keyProvider: ObservedCacheKeyProvider(
+                comparisonObserved: keyCompared
+            ),
+            store: dataStore
+        )
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: dataCache
+        )
+        let request = try cacheRequest()
+
+        let first = Task { try await pipeline.image(for: request) }
+        defer {
+            first.cancel()
+            releaseLookup.signal()
+        }
+        try await lookupStarted.wait()
+        let second = Task { try await pipeline.image(for: request) }
+        defer { second.cancel() }
+
+        try await keyCompared.wait()
+        releaseLookup.signal()
+
+        _ = try await first.value
+        _ = try await second.value
+        #expect(await dataStore.valueCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+    }
+
+    @Test("Independent cached snapshots do not share Decode")
+    func independentCachedSnapshotsDoNotShareDecode() async throws {
+        let lookupsStarted = CacheCountEvent(expectedCount: 2)
+        let releaseLookups = CacheSignal()
+        let decodesStarted = CacheCountEvent(expectedCount: 2)
+        let releaseDecodes = CacheSignal()
+        let dataStore = CacheDataStore<String>(
+            data: Data([0x01]),
+            lookupStarted: lookupsStarted,
+            releaseLookup: releaseLookups
+        )
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer()),
+            decodeObserved: decodesStarted,
+            releaseDecode: releaseDecodes
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: CacheImageStore()
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: ConstantCacheKeyProvider(key: "shared"),
+                store: dataStore
+            )
+        )
+        let firstRequest = try cacheRequest(
+            url: URL(string: "https://example.test/first.png")!,
+            target: CGSize(width: 40, height: 40)
+        )
+        let secondRequest = try cacheRequest(
+            url: URL(string: "https://example.test/second.png")!,
+            target: CGSize(width: 40, height: 40)
+        )
+
+        let first = Task { try await pipeline.image(for: firstRequest) }
+        let second = Task { try await pipeline.image(for: secondRequest) }
+        defer {
+            first.cancel()
+            second.cancel()
+            releaseLookups.signal()
+            releaseDecodes.signal()
+        }
+
+        try await lookupsStarted.wait()
+        releaseLookups.signal()
+        try await decodesStarted.wait()
+        releaseDecodes.signal()
+
+        _ = try await first.value
+        _ = try await second.value
+        #expect(await dataStore.valueCount == 2)
+        #expect(await dataStore.valueKeys == ["shared", "shared"])
+        #expect(await dataStore.insertCount == 0)
+        #expect(await decoder.decodeCount == 2)
+        #expect(
+            await decoder.inputs
+                == [
+                    CacheDecodeInput(
+                        target: CGSize(width: 40, height: 40),
+                        displayScale: 2
+                    ),
+                    CacheDecodeInput(
+                        target: CGSize(width: 40, height: 40),
+                        displayScale: 2
+                    ),
+                ]
+        )
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+    }
+
+    @Test("The last Consumer cancellation rejects Data returned by a cancellation-ignoring Store")
+    func lastConsumerCancellationAfterDataLookupStartsNoFurtherWork() async throws {
+        let lookupStarted = CacheCountEvent(expectedCount: 1)
+        let lookupTaskCancelled = CacheSignal()
+        let lookupFinished = CacheSignal()
+        let releaseLookup = CacheSignal()
+        let dataStore = CacheDataStore<String>(
+            data: Data([0x01]),
+            lookupStarted: lookupStarted,
+            releaseLookup: releaseLookup,
+            lookupTaskCancellationObserved: lookupTaskCancelled,
+            lookupFinished: lookupFinished
+        )
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        let consumer = Task {
+            try await pipeline.image(for: cacheRequest())
+        }
+        defer {
+            consumer.cancel()
+            releaseLookup.signal()
+        }
+        try await lookupStarted.wait()
+
+        consumer.cancel()
+        try await lookupTaskCancelled.wait()
+        releaseLookup.signal()
+        try await lookupFinished.wait()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await consumer.value
+        }
+        #expect(await dataStore.lookupCancellationObserved)
+        #expect(await decoder.decodeCount == 0)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+    }
+
+    @Test("A shared Data miss prepares Provider once per Consumer")
+    func dataMissPreparesEveryConsumer() async throws {
+        let keyCompared = CacheSignal()
+        let lookupStarted = CacheCountEvent(expectedCount: 1)
+        let releaseLookup = CacheSignal()
+        let dataStore = CacheDataStore<ObservedCacheKey>(
+            data: nil,
+            lookupStarted: lookupStarted,
+            releaseLookup: releaseLookup
+        )
+        let dataCache = ImageDataCache(
+            keyProvider: ObservedCacheKeyProvider(
+                comparisonObserved: keyCompared
+            ),
+            store: dataStore
+        )
+        let preparations = CacheCountEvent(expectedCount: 2)
+        let releaseResponse = CacheSignal()
+        let provider = CacheProvider(
+            data: Data([0x01]),
+            preparationObserved: preparations,
+            releaseResponse: releaseResponse
+        )
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: dataCache
+        )
+        let request = try cacheRequest()
+
+        let first = Task { try await pipeline.image(for: request) }
+        defer {
+            first.cancel()
+            releaseLookup.signal()
+            releaseResponse.signal()
+        }
+        try await lookupStarted.wait()
+        let second = Task { try await pipeline.image(for: request) }
+        defer { second.cancel() }
+
+        try await keyCompared.wait()
+        releaseLookup.signal()
+        try await preparations.wait()
+        releaseResponse.signal()
+
+        _ = try await first.value
+        _ = try await second.value
+        #expect(await dataStore.valueCount == 1)
+        #expect(await provider.preparationCount == 2)
+    }
+
+    @Test("A Data lookup error is preserved and never falls back to Network")
+    func dataLookupErrorDoesNotFallBack() async throws {
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            lookupError: .lookup
+        )
+        let dataCache = ImageDataCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: dataStore
+        )
+        let provider = CacheProvider(data: Data([0x01]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: dataCache
+        )
+
+        await #expect(throws: CacheTestFailure.lookup) {
+            _ = try await pipeline.image(for: cacheRequest())
+        }
+        #expect(await dataStore.valueCount == 1)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+        #expect(await decoder.decodeCount == 0)
+    }
+
+    @Test("A cached Decode failure is terminal and preserves caches")
+    func cachedDecodeFailureDoesNotFallbackOrMutateCaches() async throws {
+        let imageStore = CacheImageStore()
+        let cachedData = Data([0x01])
+        let dataStore = CacheDataStore<String>(data: cachedData)
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(outcome: .failure(.decode))
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        await #expect(throws: CacheTestFailure.decode) {
+            _ = try await pipeline.image(for: cacheRequest())
+        }
+        #expect(await dataStore.valueCount == 1)
+        #expect(await dataStore.insertCount == 0)
+        #expect(await dataStore.storedData == cachedData)
+        #expect(imageStore.insertCount == 0)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+        #expect(await decoder.decodeCount == 1)
+    }
+
+    @Test("A cached animated result skips Memory and Network")
+    func cachedAnimatedResultSkipsMemoryAndNetwork() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(data: Data([0x01]))
+        let provider = CacheProvider(data: Data([0x02]))
+        let image = try TestImageFactory.platformImage()
+        let container = ImageContainer(
+            image: image,
+            animation: .animated(
+                try AnyImageAnimationSource(CacheAnimationSource())
+            )
+        )
+        let decoder = CacheDecoder(outcome: .container(container))
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        let result = try await pipeline.image(for: cacheRequest())
+
+        #expect(result.image === image)
+        #expect(!isPoster(result.animation))
+        #expect(await dataStore.valueCount == 1)
+        #expect(await dataStore.insertCount == 0)
+        #expect(imageStore.insertCount == 0)
+        #expect(await provider.preparationCount == 0)
+        #expect(await provider.responseCount == 0)
+        #expect(await decoder.decodeCount == 1)
+    }
+
+    @Test("A decoded poster writes Data before Memory")
+    func posterWritesBothCacheLevels() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(data: nil)
+        let providerData = Data([0x01, 0x02])
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: providerData),
+            decoders: [
+                CacheDecoder(outcome: .container(try posterContainer())),
+            ],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        _ = try await pipeline.image(for: cacheRequest())
+
+        #expect(await dataStore.insertCount == 1)
+        #expect(await dataStore.insertedData == providerData)
+        #expect(imageStore.insertCount == 1)
+    }
+
+    @Test("An animated result writes Data but skips Memory")
+    func animatedResultOnlyWritesData() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(data: nil)
+        let providerData = Data([0x01, 0x02])
+        let image = try TestImageFactory.platformImage()
+        let animation = try AnyImageAnimationSource(CacheAnimationSource())
+        let container = ImageContainer(
+            image: image,
+            animation: .animated(animation)
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: providerData),
+            decoders: [CacheDecoder(outcome: .container(container))],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        let result = try await pipeline.image(for: cacheRequest())
+
+        #expect(!isPoster(result.animation))
+        #expect(await dataStore.insertCount == 1)
+        #expect(await dataStore.insertedData == providerData)
+        #expect(imageStore.insertCount == 0)
+    }
+
+    @Test("A Network Decode failure writes neither cache")
+    func networkDecodeFailureWritesNothing() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(data: nil)
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x01])),
+            decoders: [CacheDecoder(outcome: .failure(.decode))],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        await #expect(throws: CacheTestFailure.decode) {
+            _ = try await pipeline.image(for: cacheRequest())
+        }
+        #expect(await dataStore.insertCount == 0)
+        #expect(imageStore.insertCount == 0)
+    }
+
+    @Test("A Data insert error prevents the Memory write and delivery")
+    func dataInsertErrorPreventsMemoryWrite() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            insertError: .insert
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x01])),
+            decoders: [
+                CacheDecoder(outcome: .container(try posterContainer())),
+            ],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        await #expect(throws: CacheTestFailure.insert) {
+            _ = try await pipeline.image(for: cacheRequest())
+        }
+        #expect(await dataStore.insertCount == 1)
+        #expect(imageStore.insertCount == 0)
+    }
+
+    @Test("Cancellation during Data insert prevents Memory write and delivery")
+    func cancellationDuringDataInsertStopsAfterStoreReturns() async throws {
+        let insertStarted = CacheCountEvent(expectedCount: 1)
+        let insertTaskCancelled = CacheSignal()
+        let insertFinished = CacheSignal()
+        let releaseInsert = CacheSignal()
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            insertStarted: insertStarted,
+            releaseInsert: releaseInsert,
+            insertTaskCancellationObserved: insertTaskCancelled,
+            insertFinished: insertFinished
+        )
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x01])),
+            decoders: [decoder],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+
+        let consumer = Task {
+            try await pipeline.image(for: cacheRequest())
+        }
+        defer {
+            consumer.cancel()
+            releaseInsert.signal()
+        }
+        try await insertStarted.wait()
+
+        consumer.cancel()
+        try await insertTaskCancelled.wait()
+        releaseInsert.signal()
+        try await insertFinished.wait()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await consumer.value
+        }
+        #expect(await dataStore.insertCancellationObserved)
+        #expect(await dataStore.insertCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(imageStore.insertCount == 0)
+    }
+
+    @Test("A Memory fill during Provider preparation wins the outer recheck")
+    func memoryFillDuringProviderPreparationSkipsColdNetworkOperation() async throws {
+        let image = try TestImageFactory.platformImage()
+        let imageStore = CacheImageStore()
+        let imageCache = ImageCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: imageStore
+        )
+        let dataStore = CacheDataStore<String>(data: nil)
+        let preparationStarted = CacheCountEvent(expectedCount: 1)
+        let releasePreparation = CacheSignal()
+        let provider = CacheProvider(
+            data: Data([0x01]),
+            preparationObserved: preparationStarted,
+            releasePreparation: releasePreparation
+        )
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: imageCache,
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+        let request = try cacheRequest()
+
+        let consumer = Task { try await pipeline.image(for: request) }
+        defer {
+            consumer.cancel()
+            releasePreparation.signal()
+        }
+        try await preparationStarted.wait()
+
+        imageCache.insert(image, for: request)
+        releasePreparation.signal()
+
+        let container = try await consumer.value
+        #expect(container.image === image)
+        #expect(isPoster(container.animation))
+        #expect(await provider.preparationCount == 1)
+        #expect(await provider.responseCount == 0)
+        #expect(await decoder.decodeCount == 0)
+        #expect(await dataStore.insertCount == 0)
+    }
+
+    @Test("A successful static load makes the next request a Memory hit")
+    func staticSuccessServesTheNextRequestFromMemory() async throws {
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(data: nil)
+        let provider = CacheProvider(data: Data([0x01]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: ImageCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+        let request = try cacheRequest()
+
+        _ = try await pipeline.image(for: request)
+        let second = try await pipeline.image(for: request)
+
+        #expect(isPoster(second.animation))
+        #expect(await dataStore.valueCount == 1)
+        #expect(await dataStore.insertCount == 1)
+        #expect(await provider.preparationCount == 1)
+        #expect(await provider.responseCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(imageStore.insertCount == 1)
+    }
+
+    @Test("Disabling both caches preserves the Network and Decode path")
+    func disabledCachesPreserveExistingPath() async throws {
+        let provider = CacheProvider(data: Data([0x01]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder]
+        )
+
+        let container = try await pipeline.image(for: cacheRequest())
+
+        #expect(isPoster(container.animation))
+        #expect(await provider.preparationCount == 1)
+        #expect(await provider.responseCount == 1)
+        #expect(await decoder.decodeCount == 1)
+    }
+
+    @Test("The same Data key with different geometry splits Cache and Decode work")
+    func differentGeometrySplitsCachedWork() async throws {
+        let lookupsStarted = CacheCountEvent(expectedCount: 2)
+        let releaseLookups = CacheSignal()
+        let dataStore = CacheDataStore<String>(
+            data: Data([0x01]),
+            lookupStarted: lookupsStarted,
+            releaseLookup: releaseLookups
+        )
+        let provider = CacheProvider(data: Data([0x02]))
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+        let firstRequest = try cacheRequest(
+            target: CGSize(width: 40, height: 40),
+            displayScale: 2
+        )
+        let secondRequest = try cacheRequest(
+            target: CGSize(width: 80, height: 80),
+            displayScale: 2
+        )
+
+        let first = Task { try await pipeline.image(for: firstRequest) }
+        let second = Task { try await pipeline.image(for: secondRequest) }
+        defer {
+            first.cancel()
+            second.cancel()
+            releaseLookups.signal()
+        }
+
+        try await lookupsStarted.wait()
+        releaseLookups.signal()
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(await dataStore.valueCount == 2)
+        #expect(await decoder.decodeCount == 2)
+        #expect(
+            Set(await decoder.inputs)
+                == Set([
+                    CacheDecodeInput(
+                        target: CGSize(width: 40, height: 40),
+                        displayScale: 2
+                    ),
+                    CacheDecodeInput(
+                        target: CGSize(width: 80, height: 80),
+                        displayScale: 2
+                    ),
+                ])
+        )
+        #expect(await provider.preparationCount == 0)
+    }
+
+    @Test("Different Data keys share inner Network and Decode while writing both keys")
+    func differentDataKeysShareInnerWorkAndWriteIndependently() async throws {
+        let lookupsStarted = CacheCountEvent(expectedCount: 2)
+        let releaseLookups = CacheSignal()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            lookupStarted: lookupsStarted,
+            releaseLookup: releaseLookups
+        )
+        let preparations = CacheCountEvent(expectedCount: 2)
+        let responseStarted = CacheCountEvent(expectedCount: 1)
+        let releaseResponse = CacheSignal()
+        let networkIdentityCompared = CacheSignal()
+        let provider = CacheProvider(
+            data: Data([0x01]),
+            identity: ImageNetworkRequestIdentity(
+                ObservedCacheNetworkIdentity(
+                    value: 1,
+                    comparisonObserved: networkIdentityCompared
+                )
+            ),
+            preparationObserved: preparations,
+            responseObserved: responseStarted,
+            releaseResponse: releaseResponse
+        )
+        let decodeStarted = CacheCountEvent(expectedCount: 1)
+        let releaseDecode = CacheSignal()
+        let decoder = CacheDecoder(
+            outcome: .container(try posterContainer()),
+            decodeObserved: decodeStarted,
+            releaseDecode: releaseDecode
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: ImageDataCache(
+                keyProvider: StringCacheKeyProvider(),
+                store: dataStore
+            )
+        )
+        let firstRequest = try cacheRequest(
+            url: URL(string: "https://example.test/first.png")!
+        )
+        let secondRequest = try cacheRequest(
+            url: URL(string: "https://example.test/second.png")!
+        )
+
+        let first = Task { try await pipeline.image(for: firstRequest) }
+        let second = Task { try await pipeline.image(for: secondRequest) }
+        defer {
+            first.cancel()
+            second.cancel()
+            releaseLookups.signal()
+            releaseResponse.signal()
+            releaseDecode.signal()
+        }
+
+        try await lookupsStarted.wait()
+        releaseLookups.signal()
+        try await preparations.wait()
+        try await responseStarted.wait()
+        try await networkIdentityCompared.wait()
+        releaseResponse.signal()
+        try await decodeStarted.wait()
+        await Task.yield()
+        releaseDecode.signal()
+
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(await provider.responseCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(await dataStore.insertCount == 2)
+        #expect(
+            Set(await dataStore.insertedKeys)
+                == Set([
+                    firstRequest.url.absoluteString,
+                    secondRequest.url.absoluteString,
+                ])
+        )
+    }
+
+    @Test("A complete Load reuses one Image and Data key snapshot")
+    func completeLoadReusesEachKeyProviderSnapshot() async throws {
+        let imageKeyProbe = CacheKeyProviderProbe()
+        let dataKeyProbe = CacheKeyProviderProbe()
+        let imageStore = SnapshotImageStore()
+        let dataStore = CacheDataStore<Int>(data: nil)
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x01])),
+            decoders: [
+                CacheDecoder(outcome: .container(try posterContainer())),
+            ],
+            imageCache: ImageCache(
+                keyProvider: SequencedCacheKeyProvider(
+                    probe: imageKeyProbe
+                ),
+                store: imageStore
+            ),
+            dataCache: ImageDataCache(
+                keyProvider: SequencedCacheKeyProvider(
+                    probe: dataKeyProbe
+                ),
+                store: dataStore
+            )
+        )
+
+        _ = try await pipeline.image(for: cacheRequest())
+
+        #expect(imageKeyProbe.callCount == 1)
+        #expect(dataKeyProbe.callCount == 1)
+        #expect(imageStore.valueKeys.count == 3)
+        #expect(Set(imageStore.valueKeys).count == 1)
+        #expect(imageStore.insertedKeys.count == 1)
+        #expect(imageStore.insertedKeys.first == imageStore.valueKeys.first)
+        #expect(await dataStore.valueKeys == [1])
+        #expect(await dataStore.insertedKeys == [1])
+    }
+
+    @Test("One ImageCache endpoint is one compatible Decode result domain")
+    func compatiblePipelinesShareOneImageCacheEndpoint() async throws {
+        let store = CacheImageStore()
+        let cache = ImageCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: store
+        )
+        let firstProvider = CacheProvider(data: Data([0x01]))
+        let secondProvider = CacheProvider(data: Data([0x02]))
+        let image = try TestImageFactory.platformImage()
+        let firstDecoder = CacheDecoder(
+            outcome: .container(
+                ImageContainer(image: image, animation: .poster)
+            )
+        )
+        let secondDecoder = CacheDecoder(
+            outcome: .container(try posterContainer())
+        )
+        let firstPipeline = ImagePipeline(
+            networkProvider: firstProvider,
+            decoders: [firstDecoder],
+            imageCache: cache
+        )
+        let secondPipeline = ImagePipeline(
+            networkProvider: secondProvider,
+            decoders: [secondDecoder],
+            imageCache: cache
+        )
+        let request = try cacheRequest()
+
+        let first = try await firstPipeline.image(for: request)
+        let second = try await secondPipeline.image(for: request)
+
+        #expect(first.image === image)
+        #expect(second.image === image)
+        #expect(await firstDecoder.decodeCount == 1)
+        #expect(await secondDecoder.decodeCount == 0)
+        #expect(await firstProvider.responseCount == 1)
+        #expect(await secondProvider.preparationCount == 0)
+    }
+
+    @Test("Namespaced resource keys isolate incompatible cached values")
+    func namespacedEndpointsIsolateKeyedAccess() async throws {
+        let store = TestImageStore<ImageCacheKey<NamespacedCacheKey>>()
+        let firstCache = ImageCache(
+            keyProvider: NamespacedCacheKeyProvider(namespace: "first"),
+            store: store
+        )
+        let secondCache = ImageCache(
+            keyProvider: NamespacedCacheKeyProvider(namespace: "second"),
+            store: store
+        )
+        let firstProvider = CacheProvider(data: Data([0x01]))
+        let secondProvider = CacheProvider(data: Data([0x02]))
+        let firstImage = try TestImageFactory.platformImage(width: 1, height: 1)
+        let secondImage = try TestImageFactory.platformImage(width: 2, height: 2)
+        let firstDecoder = CacheDecoder(
+            outcome: .container(
+                ImageContainer(image: firstImage, animation: .poster)
+            )
+        )
+        let secondDecoder = CacheDecoder(
+            outcome: .container(
+                ImageContainer(image: secondImage, animation: .poster)
+            )
+        )
+        let firstPipeline = ImagePipeline(
+            networkProvider: firstProvider,
+            decoders: [firstDecoder],
+            imageCache: firstCache
+        )
+        let secondPipeline = ImagePipeline(
+            networkProvider: secondProvider,
+            decoders: [secondDecoder],
+            imageCache: secondCache
+        )
+        let request = try cacheRequest()
+
+        let first = try await firstPipeline.image(for: request)
+        let second = try await secondPipeline.image(for: request)
+        let firstHit = try await firstPipeline.image(for: request)
+        let secondHit = try await secondPipeline.image(for: request)
+
+        #expect(first.image === firstImage)
+        #expect(second.image === secondImage)
+        #expect(firstHit.image === firstImage)
+        #expect(secondHit.image === secondImage)
+        #expect(await firstDecoder.decodeCount == 1)
+        #expect(await secondDecoder.decodeCount == 1)
+        #expect(await firstProvider.responseCount == 1)
+        #expect(await secondProvider.responseCount == 1)
+        #expect(store.keys.count == 2)
+        #expect(
+            Set(store.keys.map(\.resourceKey.namespace))
+                == Set(["first", "second"])
+        )
+    }
+}
+
+private func cacheRequest(
+    url: URL = URL(string: "https://example.test/cache-image.png")!,
+    target: CGSize? = nil,
+    displayScale: CGFloat = 2
+) throws -> ImageRequest {
+    try ImageRequest(
+        url: url,
+        target: target,
+        displayScale: displayScale
+    )
+}
+
+private func posterContainer() throws -> ImageContainer {
+    ImageContainer(
+        image: try TestImageFactory.platformImage(),
+        animation: .poster
+    )
+}
+
+private func isPoster(_ animation: ImageAnimation) -> Bool {
+    if case .poster = animation {
+        true
+    } else {
+        false
+    }
+}
+
+private struct StringCacheKeyProvider: CacheKeyProviding {
+    func key(for input: URL) -> String {
+        input.absoluteString
+    }
+}
+
+private struct ConstantCacheKeyProvider<Key: Hashable & Sendable>: CacheKeyProviding {
+    let key: Key
+
+    func key(for input: URL) -> Key {
+        key
+    }
+}
+
+private struct NamespacedCacheKeyProvider: CacheKeyProviding {
+    let namespace: String
+
+    func key(for input: URL) -> NamespacedCacheKey {
+        NamespacedCacheKey(namespace: namespace, resource: input.absoluteString)
+    }
+}
+
+private struct NamespacedCacheKey: Hashable, Sendable {
+    let namespace: String
+    let resource: String
+}
+
+private struct ObservedCacheKeyProvider: CacheKeyProviding {
+    let comparisonObserved: CacheSignal
+
+    func key(for input: URL) -> ObservedCacheKey {
+        ObservedCacheKey(
+            value: input.absoluteString,
+            comparisonObserved: comparisonObserved
+        )
+    }
+}
+
+private struct ObservedCacheKey: Hashable, Sendable {
+    let value: String
+    let comparisonObserved: CacheSignal
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.comparisonObserved.signal()
+        rhs.comparisonObserved.signal()
+        return lhs.value == rhs.value
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(value)
+    }
+}
+
+private struct ObservedCacheNetworkIdentity: Hashable, Sendable {
+    let value: Int
+    let comparisonObserved: CacheSignal
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.comparisonObserved.signal()
+        rhs.comparisonObserved.signal()
+        return lhs.value == rhs.value
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(value)
+    }
+}
+
+private struct SequencedCacheKeyProvider: CacheKeyProviding {
+    let probe: CacheKeyProviderProbe
+
+    func key(for input: URL) -> Int {
+        probe.nextKey()
+    }
+}
+
+private final class CacheKeyProviderProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callCountStorage = 0
+
+    var callCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return callCountStorage
+    }
+
+    func nextKey() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        callCountStorage += 1
+        return callCountStorage
+    }
+}
+
+private final class CacheImageStore: ImageStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [ImageCacheKey<String>: PlatformImage] = [:]
+    private var valueCountStorage = 0
+    private var insertCountStorage = 0
+
+    var valueCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return valueCountStorage
+    }
+
+    var insertCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return insertCountStorage
+    }
+
+    func value(for key: ImageCacheKey<String>) -> PlatformImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        valueCountStorage += 1
+        return values[key]
+    }
+
+    func insert(_ image: PlatformImage, for key: ImageCacheKey<String>) {
+        lock.lock()
+        defer { lock.unlock() }
+        insertCountStorage += 1
+        values[key] = image
+    }
+
+    func removeValue(for key: ImageCacheKey<String>) {
+        lock.lock()
+        defer { lock.unlock() }
+        values.removeValue(forKey: key)
+    }
+
+    func removeAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        values.removeAll()
+    }
+
+    func resetObservations() {
+        lock.lock()
+        defer { lock.unlock() }
+        valueCountStorage = 0
+        insertCountStorage = 0
+    }
+}
+
+private final class SnapshotImageStore: ImageStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var valueKeysStorage: [ImageCacheKey<Int>] = []
+    private var insertedKeysStorage: [ImageCacheKey<Int>] = []
+
+    var valueKeys: [ImageCacheKey<Int>] {
+        lock.lock()
+        defer { lock.unlock() }
+        return valueKeysStorage
+    }
+
+    var insertedKeys: [ImageCacheKey<Int>] {
+        lock.lock()
+        defer { lock.unlock() }
+        return insertedKeysStorage
+    }
+
+    func value(for key: ImageCacheKey<Int>) -> PlatformImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        valueKeysStorage.append(key)
+        return nil
+    }
+
+    func insert(_ image: PlatformImage, for key: ImageCacheKey<Int>) {
+        lock.lock()
+        defer { lock.unlock() }
+        insertedKeysStorage.append(key)
+    }
+
+    func removeValue(for key: ImageCacheKey<Int>) {}
+
+    func removeAll() {}
+}
+
+private actor CacheDataStore<Key: Hashable & Sendable>: ImageDataStoring {
+    private var data: Data?
+    private let lookupError: CacheTestFailure?
+    private let insertError: CacheTestFailure?
+    private let lookupStarted: CacheCountEvent?
+    private let releaseLookup: CacheSignal?
+    private let lookupTaskCancellationObserved: CacheSignal?
+    private let lookupFinished: CacheSignal?
+    private let insertStarted: CacheCountEvent?
+    private let releaseInsert: CacheSignal?
+    private let insertTaskCancellationObserved: CacheSignal?
+    private let insertFinished: CacheSignal?
+
+    private(set) var valueCount = 0
+    private(set) var insertCount = 0
+    private(set) var insertedData: Data?
+    private(set) var valueKeys: [Key] = []
+    private(set) var insertedKeys: [Key] = []
+    private(set) var lookupCancellationObserved = false
+    private(set) var insertCancellationObserved = false
+
+    var storedData: Data? { data }
+
+    init(
+        data: Data?,
+        lookupError: CacheTestFailure? = nil,
+        insertError: CacheTestFailure? = nil,
+        lookupStarted: CacheCountEvent? = nil,
+        releaseLookup: CacheSignal? = nil,
+        lookupTaskCancellationObserved: CacheSignal? = nil,
+        lookupFinished: CacheSignal? = nil,
+        insertStarted: CacheCountEvent? = nil,
+        releaseInsert: CacheSignal? = nil,
+        insertTaskCancellationObserved: CacheSignal? = nil,
+        insertFinished: CacheSignal? = nil
+    ) {
+        self.data = data
+        self.lookupError = lookupError
+        self.insertError = insertError
+        self.lookupStarted = lookupStarted
+        self.releaseLookup = releaseLookup
+        self.lookupTaskCancellationObserved = lookupTaskCancellationObserved
+        self.lookupFinished = lookupFinished
+        self.insertStarted = insertStarted
+        self.releaseInsert = releaseInsert
+        self.insertTaskCancellationObserved = insertTaskCancellationObserved
+        self.insertFinished = insertFinished
+    }
+
+    func value(for key: Key) async throws -> Data? {
+        valueCount += 1
+        valueKeys.append(key)
+        if let lookupStarted {
+            await lookupStarted.signal()
+        }
+        if let releaseLookup {
+            await withTaskCancellationHandler {
+                await releaseLookup.waitIgnoringCancellation()
+            } onCancel: {
+                lookupTaskCancellationObserved?.signal()
+            }
+        }
+        lookupCancellationObserved = Task.isCancelled
+        lookupFinished?.signal()
+        if let lookupError {
+            throw lookupError
+        }
+        return data
+    }
+
+    func insert(_ data: Data, for key: Key) async throws {
+        insertCount += 1
+        insertedData = data
+        insertedKeys.append(key)
+        if let insertStarted {
+            await insertStarted.signal()
+        }
+        if let releaseInsert {
+            await withTaskCancellationHandler {
+                await releaseInsert.waitIgnoringCancellation()
+            } onCancel: {
+                insertTaskCancellationObserved?.signal()
+            }
+        }
+        insertCancellationObserved = Task.isCancelled
+        if let insertError {
+            throw insertError
+        }
+        self.data = data
+        insertFinished?.signal()
+    }
+
+    func removeValue(for key: Key) async throws {
+        data = nil
+    }
+
+    func removeAll() async throws {
+        data = nil
+    }
+}
+
+private actor CacheProvider: ImageNetworkProvider {
+    nonisolated let preparationObserved: CacheCountEvent?
+    nonisolated let releasePreparation: CacheSignal?
+    nonisolated let releaseResponse: CacheSignal?
+
+    private let data: Data
+    private let identity: ImageNetworkRequestIdentity?
+    private let responseObserved: CacheCountEvent?
+    private(set) var preparationCount = 0
+    private(set) var responseCount = 0
+
+    init(
+        data: Data,
+        identity: ImageNetworkRequestIdentity? = nil,
+        preparationObserved: CacheCountEvent? = nil,
+        releasePreparation: CacheSignal? = nil,
+        responseObserved: CacheCountEvent? = nil,
+        releaseResponse: CacheSignal? = nil
+    ) {
+        self.data = data
+        self.identity = identity
+        self.preparationObserved = preparationObserved
+        self.releasePreparation = releasePreparation
+        self.responseObserved = responseObserved
+        self.releaseResponse = releaseResponse
+    }
+
+    func request(for url: URL) async -> ImageNetworkRequest {
+        preparationCount += 1
+        if let preparationObserved {
+            await preparationObserved.signal()
+        }
+        if let releasePreparation {
+            await releasePreparation.waitIgnoringCancellation()
+        }
+        return ImageNetworkRequest(
+            identity: identity ?? ImageNetworkRequestIdentity(url)
+        ) { [self] in
+            try await response(url: url)
+        }
+    }
+
+    private func response(url: URL) async throws -> ImageNetworkResponse {
+        responseCount += 1
+        if let responseObserved {
+            await responseObserved.signal()
+        }
+        if let releaseResponse {
+            await releaseResponse.waitIgnoringCancellation()
+        }
+        try Task.checkCancellation()
+        return ImageNetworkResponse(data: data, urlResponse: nil)
+    }
+}
+
+private struct CacheDecodeInput: Hashable, Sendable {
+    let target: CGSize?
+    let displayScale: CGFloat
+}
+
+private enum CacheDecoderOutcome: Sendable {
+    case container(ImageContainer)
+    case failure(CacheTestFailure)
+}
+
+private actor CacheDecoder: ImageDecoding {
+    private let outcome: CacheDecoderOutcome
+    private let decodeObserved: CacheCountEvent?
+    private let releaseDecode: CacheSignal?
+    private(set) var inputs: [CacheDecodeInput] = []
+
+    var decodeCount: Int { inputs.count }
+
+    init(
+        outcome: CacheDecoderOutcome,
+        decodeObserved: CacheCountEvent? = nil,
+        releaseDecode: CacheSignal? = nil
+    ) {
+        self.outcome = outcome
+        self.decodeObserved = decodeObserved
+        self.releaseDecode = releaseDecode
+    }
+
+    func decode(
+        _ data: Data,
+        target: CGSize?,
+        displayScale: CGFloat
+    ) async throws -> ImageContainer? {
+        inputs.append(
+            CacheDecodeInput(target: target, displayScale: displayScale)
+        )
+        if let decodeObserved {
+            await decodeObserved.signal()
+        }
+        if let releaseDecode {
+            await releaseDecode.waitIgnoringCancellation()
+        }
+        return switch outcome {
+        case let .container(container):
+            container
+        case let .failure(error):
+            throw error
+        }
+    }
+}
+
+private struct CacheAnimationSource: ImageAnimationSource {
+    let frameCount = 2
+    let repetition = ImageAnimationRepetition.infinite
+
+    func makeSession() -> any ImageAnimationSession {
+        EmptyCacheAnimationSession()
+    }
+}
+
+private actor EmptyCacheAnimationSession: ImageAnimationSession {
+    func frame(at index: Int) throws -> ImageAnimationFrame {
+        throw ImageAnimationError.frameIndexOutOfBounds(
+            index: index,
+            frameCount: 2
+        )
+    }
+}
+
+private enum CacheTestFailure: Error, Equatable, Sendable {
+    case lookup
+    case decode
+    case insert
+}
+
+private final class CacheSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isSignalled = false
+    private var continuations: [
+        UUID: CheckedContinuation<Void, Never>
+    ] = [:]
+
+    func signal() {
+        lock.lock()
+        guard !isSignalled else {
+            lock.unlock()
+            return
+        }
+        isSignalled = true
+        let continuations = Array(continuations.values)
+        self.continuations.removeAll()
+        lock.unlock()
+
+        for continuation in continuations {
+            continuation.resume()
+        }
+    }
+
+    func wait() async throws {
+        let identity = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if isSignalled || Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    continuations[identity] = continuation
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            cancelWaiter(identity)
+        }
+        try Task.checkCancellation()
+    }
+
+    func waitIgnoringCancellation() async {
+        let identity = UUID()
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if isSignalled {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                continuations[identity] = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    private func cancelWaiter(_ identity: UUID) {
+        lock.lock()
+        let continuation = continuations.removeValue(forKey: identity)
+        lock.unlock()
+        continuation?.resume()
+    }
+}
+
+private actor CacheCountEvent {
+    private let expectedCount: Int
+    private var count = 0
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    init(expectedCount: Int) {
+        self.expectedCount = expectedCount
+    }
+
+    func signal() {
+        count += 1
+        guard count >= expectedCount else { return }
+        let waiters = Array(waiters.values)
+        self.waiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func wait() async throws {
+        guard count < expectedCount else { return }
+        let identity = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard count < expectedCount, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                waiters[identity] = continuation
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(identity) }
+        }
+        try Task.checkCancellation()
+    }
+
+    private func cancelWaiter(_ identity: UUID) {
+        waiters.removeValue(forKey: identity)?.resume()
+    }
+}

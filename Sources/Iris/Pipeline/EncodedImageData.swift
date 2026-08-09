@@ -30,9 +30,4 @@ private extension EncodedDataWorkIdentity {
 struct EncodedImageData: Sendable {
     let data: Data
     let workIdentity: EncodedDataWorkIdentity
-
-    init(data: Data, workIdentity: EncodedDataWorkIdentity) {
-        self.data = data
-        self.workIdentity = workIdentity
-    }
 }
