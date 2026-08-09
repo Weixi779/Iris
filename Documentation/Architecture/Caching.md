@@ -1,0 +1,212 @@
+# Caching 技术架构
+
+> 状态：首个 Cache-first Pipeline checkpoint 已完成。本文记录已落地的存储边界、Identity 与运行语义，不规定具体淘汰算法。
+
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Network 技术架构](Network.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+
+## 存储与 Cache endpoint
+
+Iris 按 Pipeline 中的 Value 语义区分两类存储，不按物理介质区分：
+
+| 边界 | Value | 调用模型 |
+|---|---|---|
+| `ImageStoring<Key>` | 最终静态 `PlatformImage` | 同步、快速、不抛错 |
+| `ImageDataStoring<Key>` | encoded `Data` | `async throws` |
+
+```swift
+public protocol ImageStoring<Key>: Sendable {
+    associatedtype Key: Hashable & Sendable
+
+    func value(for key: Key) -> PlatformImage?
+    func insert(_ image: PlatformImage, for key: Key)
+    func removeValue(for key: Key)
+    func removeAll()
+}
+
+public protocol ImageDataStoring<Key>: Sendable {
+    associatedtype Key: Hashable & Sendable
+
+    func value(for key: Key) async throws -> Data?
+    func insert(_ data: Data, for key: Key) async throws
+    func removeValue(for key: Key) async throws
+    func removeAll() async throws
+}
+```
+
+Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量、I/O 与细粒度观测，但不认识 `ImageRequest` 或 output geometry。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
+
+`ImageCache` 与 `ImageDataCache` 是配置完成的、request-facing `final class` endpoint。它们把 `CacheKeyProviding`、Store 与 Iris 的 Key/Identity 规则绑定为一个 scope，可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 endpoint 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
+
+一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。把同一 endpoint 交给多个 Pipeline，表示组合者确认它们的 Decoder 链、解码配置以及未来 Processor 在相同资源和 output geometry 下产生可互换结果。Iris 不把 Decoder namespace 逐请求塞进 Key：不兼容的 Pipeline 应使用不同 endpoint，并通过不同 Store 或带稳定 namespace 的 Resource Key 隔离 backing keyspace。仅创建不同 endpoint 不足以隔离仍共享相同 Store 与物理 Key 的结果；endpoint scope 只隔离进程内 Work Identity。
+
+一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Data Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都对应可互换的 encoded bytes。若同一 URL 在不同 scope 下可能返回不同 bytes，必须使用稳定 namespaced Data Key 或不同 Store；创建不同 endpoint 只隔离 Work Identity，不能隔离相同物理 Key。
+
+Resource Key namespace 只隔离 `value`、`insert` 与 `removeValue` 等 keyed operation。`ImageCache` 与 `ImageDataCache` 的 `removeAll` 都直接清空 configured Store 拥有的全部值；共享同一 Store 即共享 bulk-clear domain，不能依靠 Resource Key 获得独立清理。需要独立清空时应配置不同 Store，或让具体 Store 自己拥有 namespace/物理目录并定义对应的 `removeAll` 范围。首版不提供通用 namespace wrapper。
+
+```text
+ImageCache
+= CacheKeyProviding<URL, ResourceKey>
++ ImageStoring<ImageCacheKey<ResourceKey>>
+
+ImageDataCache
+= CacheKeyProviding<URL, DataKey>
++ ImageDataStoring<DataKey>
+```
+
+## 所有权
+
+```mermaid
+flowchart LR
+    Caller["Caller"] --> Pipeline
+
+    subgraph Pipeline["ImagePipeline"]
+        Orchestration["Cache-first orchestration"]
+        CachedPool["Cached Image Load Pool"]
+        NetworkLoadPool["Network-capable Image Load Pool"]
+        NetworkPool["Network Pool"]
+        DecodePool["Decode Pool"]
+        Orchestration --> CachedPool
+        Orchestration --> NetworkLoadPool
+        NetworkLoadPool --> NetworkPool
+        CachedPool --> DecodePool
+        NetworkLoadPool --> DecodePool
+    end
+
+    subgraph ImageEndpoint["ImageCache endpoint"]
+        ImageKey["Key Provider + Output Geometry"]
+        ImageStore["ImageStoring<br/>PlatformImage"]
+        ImageKey --> ImageStore
+    end
+
+    subgraph DataEndpoint["ImageDataCache endpoint"]
+        DataKey["Key Provider"]
+        DataStore["ImageDataStoring<br/>Data"]
+        DataKey --> DataStore
+    end
+
+    Orchestration --> ImageEndpoint
+    CachedPool --> DataEndpoint
+    NetworkLoadPool --> DataEndpoint
+```
+
+Pipeline 强持有可选 Cache endpoint，但不拥有它们的全局生命周期，也不清空、shutdown 或热改外部 Store。文件、SQLite、远端、多级查询、promotion 和 write fan-out 都可以由一个组合 Store 自行完成；Pipeline 只看见一个 Image endpoint 和一个 Data endpoint。
+
+## Key 与 Identity
+
+`CacheKeyProviding<Input, Key>` 同步产生资源 Key。每个公开 Load 只生成一次 Image/Data access snapshot；fast lookup、Work 内重查、回写与外层 Work Identity 全部使用同一份 snapshot。
+
+```text
+ImageCacheKey<ResourceKey>
+= ResourceKey
++ ImageOutputGeometry
++ future ordered Processor identities
+```
+
+- Memory Key 只需进程内稳定的 `Hashable & Sendable`；不持久化 `hashValue`。
+- 持久 Store 的稳定编码与物理文件名属于 backend。默认文件实现可用 SHA-256 生成文件名，但 SHA-256 不是资源身份本身。
+- 默认 Key Provider 使用完整最终 URL，保留 path、query 与 CDN 尺寸参数。
+- Image Cache 总由 Iris 追加 target/displayScale 对应的 output geometry；Data Cache Key 不包含这些输出语义。
+- Cache access identity 保留 endpoint scope、具体 Key 类型和值相等性，但不持久，也不充当物理 Key。
+- Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder 或 Processor 配置兼容。
+- Data Cache Key 只在所属 encoded-resource compatibility domain 内有意义；它不会自动包含 Provider 的账号、认证或 Header scope。
+
+Pipeline 使用四个独立 Work Identity：
+
+```text
+Cached Image Load
+└── CachedImageLoadWorkIdentity
+    = ImageDataCacheAccessIdentity
+    + ImageCacheAccessIdentity?
+    + ImageOutputGeometry
+
+Network-capable Image Load
+└── NetworkImageLoadWorkIdentity
+    = ImageNetworkRequestIdentity
+    + ImageDataCacheAccessIdentity?
+    + ImageCacheAccessIdentity?
+    + ImageOutputGeometry
+
+Network
+└── ImageNetworkRequestIdentity
+
+Decode
+└── EncodedDataWorkIdentity + ImageOutputGeometry
+```
+
+Cache Key/access identity 不能单独授权 Network 或 Decode 合并。Network 只信任 Provider 给出的 Request Identity；Decode 只信任某次不可变 Data snapshot 创建的 `EncodedDataWorkIdentity`。Data Store 的每次独立命中都生成新 snapshot token，相同 Cache-only Work 的 Consumer 才共享该 token。
+
+## 运行流程
+
+```mermaid
+flowchart TD
+    Start["image(for: ImageRequest)"] --> Access["Resolve immutable cache access once"]
+    Access --> Fast{"Image Cache fast hit?"}
+    Fast -- "yes" --> Poster["Rebuild .poster container"] --> Return["Return"]
+    Fast -- "no" --> HasData{"Data Cache configured?"}
+
+    HasData -- "yes" --> CachedPool["Cached Image Load Pool"]
+    CachedPool --> Recheck{"Image Cache recheck hit?"}
+    Recheck -- "yes" --> Poster
+    Recheck -- "no" --> Read["await Data Store lookup"]
+    Read --> DataResult{"Data result"}
+    DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Decode Pool"]
+    DataResult -- "nil" --> Prepare["Per-Consumer Provider preparation"]
+    HasData -- "no" --> Prepare
+
+    Prepare --> NetworkLoad["Network-capable Image Load Pool"]
+    NetworkLoad --> Race{"Image Cache recheck hit?"}
+    Race -- "yes" --> Poster
+    Race -- "no" --> Network["Network Pool"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
+
+    Decode --> Origin{"Source origin"}
+    Origin -- "Data Cache" --> Admission{"animation"}
+    Origin -- "Network" --> StoreData["await Data Cache insert<br/>if configured"] --> Admission
+    Admission -- "poster" --> StoreImage["Image Cache insert"] --> Return
+    Admission -- "animated" --> Return
+```
+
+没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + output geometry。不建立独立 Data Read WorkPool：不同 geometry 的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
+
+## 错误与取消
+
+| 位置 | Pipeline 语义 |
+|---|---|
+| Image Store `nil` | miss，继续 Data Store |
+| Image Store admission rejection | 正常结果 |
+| Data Store `nil` | miss，继续 Provider/Network |
+| Data Store lookup `throw` | 原样失败，不伪装 miss |
+| cached Data decode failure | 原样失败，不删除、不隐式回源 |
+| Network/decode failure | 不写任何 Cache |
+| Data Store insert `throw` | 不写 Image Cache，不交付成功结果 |
+
+Data Store insert 是 `image(for:)` 的明确挂起点，不使用 fire-and-forget。Network Data 只在 Decode 成功后写入，避免持久化无法被当前 Decoder 链消费的 bytes。
+
+Consumer 通过外层 Load Subscription 独立取消。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network 或 Decode Subscription；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode 或后续写入。已完成的物理写入不回滚。
+
+## 动画准入
+
+```text
+.poster
+→ ImageDataCache: allowed
+→ ImageCache: insert PlatformImage
+
+.animated
+→ ImageDataCache: allowed
+→ ImageCache: always skip
+```
+
+Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示的 `container.image`，也不能把它单独写成静态终态；后续 Data Cache 命中必须重新 Decode，恢复 poster 与 animation source。
+
+静态准入在 endpoint 与 Store 两侧共同成立：`ImageCache` 忽略系统平台能够识别的动态图写入，并把这类动态读取视为 miss；`ImageStoring` conformer 仍必须保证不会保留或返回 Iris 无法通用探测的自定义动画子类或 opaque representation。
+
+## 非目标
+
+- Iris 内建 LRU、SIEVE、S3-FIFO、File/SQLite Store 或多层 Store；
+- Iris Core 强制依赖 Latte；
+- 高层 `ImageCache` protocol 或可热改 Cache Config；
+- 独立 Data Read/Write WorkPool、Cache Stage 或带 `level` 的 Store 数组；
+- best-effort/write-behind、stale refresh、corrupt-entry 自动修复或隐式回源；
+- compatible-size hit、跨 Pipeline Cache I/O 合并或 Processor 的最终缓存语义；
+- 公共 Profiler/Event 模型与指标持久化。
+
+只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。

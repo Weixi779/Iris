@@ -2,7 +2,7 @@
 
 > 状态：基础实现已完成并通过测试。本文既记录已经落地的首版合同，也保留后续 Review 不得悄悄改变的所有权和行为边界。
 
-相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Network 技术架构](../Architecture/Network.md) · [Decoding 实施方案](Decoding.md)
+相关文档：[当前架构方向](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Network 技术架构](../Architecture/Network.md) · [Caching 技术架构](../Architecture/Caching.md) · [Decoding 实施方案](Decoding.md)
 
 ## 目标与边界
 
@@ -13,23 +13,29 @@ Work Pool 是 Iris 内部的共享工作协调器。它只回答四个问题：
 3. 单个 Consumer 如何独立取消；
 4. 工作完成、最后一个 Consumer 离开和同 Key 新工作并发时，状态如何保持正确。
 
-首版实现一个泛型 Actor，并由上层分别持有类型化实例：
+首版实现一个泛型 Actor，并由 Pipeline 持有四个类型化实例：
 
 ```text
+Cached Image Load
+└── WorkPool<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
+
+Network-capable Image Load
+└── WorkPool<NetworkImageLoadWorkIdentity, ImageContainer>
+
 Network
-└── WorkPool<ImageNetworkRequestIdentity, NetworkDataOutput>
+└── WorkPool<ImageNetworkRequestIdentity, EncodedImageData>
 
 Decoding
 └── WorkPool<DecodeWorkIdentity, ImageContainer>
 ```
 
-两者共享实现，但不共享实例、Key、Output 或领域规则。Work Pool 位于单一 `Iris` target 的 `Sources/Iris/WorkPool/` 目录中，不建立独立 target。
+四个实例共享实现，但不共享状态、Key、Output 或领域规则。Work Pool 位于单一 `Iris` target 的 `Sources/Iris/WorkPool/` 目录中，不建立独立 target。
 
 ## 明确不负责
 
 - 不解释 URL、Request、Data、Decoder 或图片格式；
 - 不生成或修正领域 Identity；
-- 不执行 Cache lookup；
+- 不理解 Cache lookup、miss 或回写策略；
 - 不提供全局 Registry；
 - 不成为公开的 `TaskExecutor`、`ActorExecutor` 或 `SerialExecutor`；
 - 不承载 Progress、渐进式 Preview 或任意多值事件；
@@ -201,15 +207,26 @@ remove last consumer
 
 普通 Task 只会继承创建 Entry 的第一个 Consumer 的 task-local 值。Work Pool 不允许据此把共享工作归属于该 Load；Profiler 必须使用显式 work identity，并分别关联所有 Consumer。
 
-## 与 Network 和 Decoding 的关系
+## 与 Pipeline 领域工作的关系
 
-Network 负责生成不可空的 `ImageNetworkRequestIdentity`，并始终使用 Request Work Pool。稳定相等的 Identity 共享 Entry；`.unique()` 为一次请求建立不会与其他请求相等的短生命周期 Entry。
+Pipeline 使用两个外层 Load Pool：
 
-Request Work Pool 的 `Output` 不是 Provider 裸返回的 `ImageNetworkResponse`，而是 Pipeline 网络阶段内部的 `NetworkDataOutput`。新 Entry 的 operation 在成功后生成一次 `EncodedDataWorkIdentity`，把它与响应 bytes 绑定，再由 Pool 将同一输出分发给全部 Consumer。这个细节保证共享一次网络工作的 Consumer 能继续共享 Decode Work；Work Pool 自己仍不理解或生成该领域 Identity。
+- `CachedImageLoadWorkIdentity` 协调完整 Cache-only Load，Output 是 `CacheLookup<ImageContainer>`；
+- `NetworkImageLoadWorkIdentity` 在 Provider 准备出 Network Identity 后协调完整回源 Load，Output 是 `ImageContainer`。
 
-Decoding 负责在进入 Pool 前生成完整的 `DecodeWorkIdentity`。它使用自己的 Decode Work Pool，不复用 `ImageNetworkRequestIdentity`，但会消费 Pipeline Network stage 与 bytes 一起交付的 `EncodedDataWorkIdentity`。
+两者拆分是领域所有权，不是 Work Pool 的特殊功能：Cache-only miss 之前尚没有 Provider Identity，Work Pool 不能自行猜测两种 Key 是否等价。没有对应 Cache 时 Pipeline 不创建空 Work；Network-capable Identity 可以退化为 Network Identity + output geometry。
 
-Work Pool 不认识两种 Identity 的内部组成，也不允许一边读取另一边的 Entry。
+Network 负责生成不可空的 `ImageNetworkRequestIdentity`，并始终使用 Network Work Pool。稳定相等的 Identity 共享 Entry；`.unique()` 为一次请求建立不会与其他请求相等的短生命周期 Entry。
+
+Network Work Pool 的 Output 是 `EncodedImageData`。新 Entry 的 operation 在成功后生成一次 `EncodedDataWorkIdentity`，把它与响应 bytes 绑定，再由 Pool 将同一输出分发给全部 Consumer。这个细节保证共享一次网络工作的 Consumer 能继续共享 Decode Work；Work Pool 自己仍不理解或生成该领域 Identity。
+
+Pipeline 使用 encoded snapshot、target 与 displayScale 生成 `DecodeWorkIdentity`。Decode 使用自己的 Work Pool，不复用 `ImageNetworkRequestIdentity`。
+
+Work Pool 完成即移除 Entry，不保留终态。Pipeline 在外层 Load operation 内组合 Network 与 Decode Subscription；因此不依赖跨阶段 Consumer 的恢复顺序，也不需要在中间值上附着终态表。顺序请求的结果复用属于 Cache endpoint，不属于 Work Pool。
+
+Work Pool 不认识这些 Identity 的内部组成，也不允许一个实例读取另一个实例的 Entry。
+
+公开 Consumer 取消时首先离开当前外层 Load Work。最后一个 Consumer 离开会取消该 Load operation；operation 随后退出当前 Store、Network 或 Decode Subscription。只有对应内层 Work 也没有其他 Consumer 时，内层底层 Task 才会取消。
 
 ## 实施顺序
 
@@ -217,8 +234,8 @@ Work Pool 不认识两种 Identity 的内部组成，也不允许一边读取另
 2. 实现 Actor Entry、引用 token 与 Consumer 登记；
 3. 实现 `@concurrent` operation runner 和完成回收；
 4. 覆盖合并、独立取消、最后取消与旧 Entry 回调竞态；
-5. 用两个不同的 Key/Output 测试实例证明泛型实现无领域耦合；
-6. Network 与 Decoding 再分别接入自己的实例。
+5. 用多个不同的 Key/Output 测试实例证明泛型实现无领域耦合；
+6. Cached Image Load、Network-capable Image Load、Network 与 Decoding 分别接入自己的实例。
 
 ## 本轮保留的问题
 

@@ -1,0 +1,141 @@
+# Image Pipeline 技术架构
+
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+
+## 公共入口
+
+```swift
+public struct ImageRequest: Sendable {
+    public let url: URL
+    public let target: CGSize?
+    public let displayScale: CGFloat
+
+    public init(
+        url: URL,
+        target: CGSize? = nil,
+        displayScale: CGFloat
+    ) throws(ImageRequestError)
+}
+
+public final class ImagePipeline: Sendable {
+    public init(
+        networkProvider: any ImageNetworkProvider,
+        decoders: [any ImageDecoding] = [ImageDecoder()],
+        imageCache: ImageCache? = nil,
+        dataCache: ImageDataCache? = nil
+    )
+
+    public func image(for request: ImageRequest) async throws -> ImageContainer
+}
+```
+
+`ImageRequest` 只描述调用方想要的结果：
+
+- `url` 是已经解析完成的最终资源 URL；
+- `target` 是可选的最大逻辑尺寸，单位 points；
+- `displayScale` 是 UI 环境已经解析完成的具体倍率，即使 target 为空也保留；
+- 非法 target、scale 与像素溢出在 Request 构造时拒绝；
+- Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
+
+SwiftUI/UIKit 适配层负责从当前 Environment/Trait 取得 displayScale。Core 不读取全局屏幕倍率，也不提供 `.automatic`。
+
+## 所有权
+
+```text
+ImagePipeline
+├── ImageNetworkProvider
+├── immutable ordered [any ImageDecoding]
+├── ImageCache?
+├── ImageDataCache?
+├── WorkPool<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
+├── WorkPool<NetworkImageLoadWorkIdentity, ImageContainer>
+├── WorkPool<ImageNetworkRequestIdentity, EncodedImageData>
+└── WorkPool<DecodeWorkIdentity, ImageContainer>
+```
+
+Pipeline 使用引用语义，但不是 Actor。四个 WorkPool Actor 分别拥有 Cache-only Load、Network-capable Load、Network 与 Decode 的进行中状态，实际读取、网络和解码工作都在 Actor 隔离域外执行。
+
+`ImageCache` 与 `ImageDataCache` 是可选的、配置完成的 `final class` endpoint。Pipeline 只依赖它们的 request-facing 语义；已知 Key 后的状态、算法和 I/O 由 endpoint 内部的 `ImageStoring` / `ImageDataStoring` 实现拥有。Pipeline 不拆解 Store 层级，也不热改 Cache 配置。
+
+一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。多个 Pipeline 共享它，即表示组合者确认 Decoder、配置与未来 Processor 的结果兼容；不兼容的 Pipeline 必须使用不同 endpoint，并以不同 Store 或稳定 namespaced Resource Key 隔离物理 Key。endpoint scope 本身只隔离 Work Identity，Resource Key namespace 只隔离 keyed operation；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
+
+一个 Data Cache endpoint 与其 backing logical keyspace 是一个 encoded-resource compatibility domain。Pipeline 在调用 Provider 准备 Token、Header 或认证上下文之前查询它；共享 endpoint 或物理 keyspace 即表示相同 Data Key 对相关 Provider 与账号 scope 都能安全复用。若同一 URL 可能因 scope 不同而返回不同 bytes，组合者必须使用稳定 namespaced Data Key 或不同 Store。
+
+Decoder 数组是完整配置：传入自定义数组时不隐式追加默认 Decoder；数组顺序就是 fallback 顺序；实例在 Pipeline 生命周期内不可热换，并可能被并发调用。
+
+没有 Network Stage、Decoding Stage 或公开 Recipe。Pipeline 的私有方法直接编排当前短链路；只有真实独立生命周期或不变量出现时才拆新组件。
+
+## 流程
+
+```text
+image(for: ImageRequest)
+→ cancellation check
+→ resolve immutable Image/Data cache access once
+→ Image Cache fast lookup
+  → hit: rebuild .poster ImageContainer
+  → miss: Cached Image Load WorkPool, when Data Cache exists
+    → Image Cache recheck
+    → Data Store lookup
+    → hit: create one EncodedDataWorkIdentity → Decode WorkPool
+    → miss: finish Cache-only Work
+→ per-Consumer provider.request(for: url)
+→ Network-capable Image Load WorkPool
+  → Image Cache recheck
+  → Network WorkPool → cold request operation
+  → EncodedImageData(Data + one snapshot token)
+  → Decode WorkPool → ordered Decoder fallback
+  → Data Cache insert, when configured
+  → poster: Image Cache insert / animated: skip Image Cache
+→ ImageContainer
+```
+
+每个公开 Load 只让 Key Provider 生成一次 Key，后续 fast lookup、Work 内重查、回写和 Work Identity 都使用同一份 access snapshot。Cache-only 命中发生在 Provider preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Provider 生成的 Network Identity 能重新授权网络合并。
+
+一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
+
+四个 WorkPool 都只保留进行中的 Entry。结果缓存完全属于 Cache endpoint，WorkPool 不承担顺序请求的终态复用。
+
+Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码为 `.animated` 时仍可以写入 encoded Data Cache，但整个结果跳过 Image Cache，不把 `container.image` 冒充为完整动画终态。Image Cache endpoint 同时拒绝系统能够识别的动态 Platform Image，Store conformer 则负责 opaque 自定义表示的 static-only 合同。
+
+## 合并语义
+
+- Cached Image Load 根据 Data Cache access、可选 Image Cache access 与 output geometry 合并完整 Cache-only read → Decode；
+- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access 与 output geometry 合并回源链路；
+- Network 只根据 `ImageNetworkRequestIdentity` 合并；target 与 displayScale 不参与网络身份；
+- Decode 根据 encoded snapshot、target 与 displayScale 合并；URL 不重复进入 Decode Key；
+- Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
+- 同一 URL 的不同 target/scale 可以共享网络 Data，但必须独立 Decode；
+- 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
+- Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Pool，且配置不可变；
+- Provider preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
+- 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + output geometry；
+- Work 完成即移除 Entry，顺序调用会重新执行，Pipeline 不把 WorkPool 当缓存。
+
+## Priority 与取消
+
+首版不在 Request 中加入 priority。新 Entry 读取创建它的 Swift Task priority；运行中的动态提升尚未承诺。
+
+公开 Consumer 独立订阅当前外层 Load Work。最后一个 Consumer 离开时，外层 Work 取消当前 Data Store、Network 或 Decode Subscription；只有相应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。同步 Image Store 和 ImageIO 工作只能在调用/阶段边界协作式观察取消。
+
+## 非目标
+
+- Processor、Progress、Profiler 或公开 ImageTask；
+- Retry、Attempt、POST convenience；
+- SwiftUI/UIKit 展示与动画播放器；
+- 全局单例、热插拔配置或 Registry；
+- Iris 内建的具体 Store 算法、文件布局与多层组合；
+- 高层 `ImageCache` protocol、独立 Data Read WorkPool 或空 Cache Stage；
+- 为未来阶段预留空协议、Stage、万能 Context 或 Event。
+
+## 验证
+
+- Image Cache fast hit 不访问 Data Store、Provider 或 Decoder，并重建 `.poster`；
+- 相同 Cache-only Identity 共享 Data read → Decode，不同 geometry 安全分流；
+- Data miss 后每个 Consumer 独立准备 Provider Request，相同 Network-capable Identity 再合并回源链路；
+- 相同 Network Identity、不同 target/displayScale 的 Network 共享、Decode 分流与取消隔离；
+- Data lookup/insert 错误透传，Network decode 失败不回写；
+- `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
+- target nil 时 Poster 与动画帧的显式 displayScale；
+- ordered fallback、claimed failure 和 unsupported format；
+- Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
+- WorkPool、Store 合同、默认 Provider 与 ImageIO 原有单元测试。

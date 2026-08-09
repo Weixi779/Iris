@@ -2,7 +2,7 @@
 
 Network 负责将 `URL` 转换为完整的 encoded byte response，不解释图片格式，也不拥有 Cache、Decode、Process 或 UI 语义。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Work Pool 实施方案](../Implementation/WorkPool.md) · [Decoding 实施方案](../Implementation/Decoding.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Caching 技术架构](Caching.md) · [Work Pool 实施方案](../Implementation/WorkPool.md) · [Decoding 实施方案](../Implementation/Decoding.md)
 
 ## 结构
 
@@ -18,8 +18,6 @@ Sources/Iris/Network/
     ├── IrisSessionTransport.swift
     └── IrisResponseCollector.swift
 ```
-
-`NetworkStage` 是 `ImagePipeline` 尚未落地前的临时接线，不属于最终 Network 架构。
 
 ## 公共模型
 
@@ -108,17 +106,22 @@ min(200 MiB, physicalMemory / 10)
 
 ## Pipeline 交接
 
+Data Cache lookup 发生在 `ImageNetworkProvider.request(for:)` 之前，因此 Provider 尚未准备 Token、Header、签名或其他认证上下文。Network Request Identity 不能反向保护 Data Cache Key：若相同 URL 在不同 Provider 或账号 scope 下可能对应不同 bytes，组合者必须为 `ImageDataCache` 使用稳定 namespaced Key 或不同 Store。共享 Data endpoint 或 backing keyspace 即声明相同 Data Key 对这些 scope 都代表可互换的 encoded bytes。
+
 ```text
 URL
 → ImageNetworkProvider
 → ImageNetworkRequest
-→ Request Work Pool
-→ ImageNetworkResponse
-→ EncodedImageData
+→ Image Work Pool operation
+  → Network Work Pool
+  → ImageNetworkResponse
+  → EncodedImageData
 → Decoding
 ```
 
 Pipeline 在最终不可变 bytes 形成后创建 `EncodedDataWorkIdentity`。它是一次进程内 snapshot 证明，不由 Provider 创建，也不能持久化为 Cache Key。
+
+外层 Image Work 使用 Request Identity 与 output geometry 合并完整 Load；内层 Network Work 仍只使用 Request Identity，因此不同 target/scale 可以共享相同 encoded response。
 
 ## 错误边界
 
