@@ -34,9 +34,14 @@ public final class ImagePipeline: Sendable {
     /// append its built-in decoder when a custom chain is supplied.
     ///
     /// Supplying `imageCache` declares its final-result compatibility domain
-    /// compatible with this decoder chain and any result-affecting processing.
-    /// Supplying `dataCache` likewise declares that its encoded-resource domain
-    /// is compatible with `networkProvider` for equal cache keys.
+    /// compatible with this decoder chain, result-affecting processing, and the
+    /// provider/account/resource scope represented by `networkProvider` for
+    /// equal image keys. Supplying `dataCache` likewise declares that its
+    /// encoded-resource domain is compatible with `networkProvider` for equal
+    /// data keys. Both caches can be queried before the Provider prepares
+    /// authentication or request headers. Incompatible scopes require stable
+    /// namespaced keys or distinct physical stores or keyspaces; separate
+    /// endpoint instances are not enough.
     public init(
         networkProvider: any ImageNetworkProvider,
         decoders: [any ImageDecoding] = [ImageDecoder()],

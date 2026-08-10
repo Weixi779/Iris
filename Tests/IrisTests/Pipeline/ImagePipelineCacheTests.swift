@@ -1339,7 +1339,7 @@ private actor CacheDecoder: ImageDecoding {
 }
 
 private struct CacheAnimationSource: ImageAnimationSource {
-    let frameCount = 2
+    let frameDurations = [Duration.milliseconds(100), .milliseconds(100)]
     let repetition = ImageAnimationRepetition.infinite
 
     func makeSession() -> any ImageAnimationSession {

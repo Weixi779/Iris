@@ -40,6 +40,48 @@ struct GIFMetadataTests {
                 == .finite(additionalRepeatCount: 0)
         )
     }
+
+    @Test("Frame limit rejects before per-frame metadata is read")
+    func frameLimitPrecedesMetadataScan() {
+        var scannedIndices: [Int] = []
+
+        #expect(
+            throws: ImageDecodingError.animationFrameLimitExceeded(
+                maximumFrameCount: 2,
+                requestedFrameCount: 3
+            )
+        ) {
+            _ = try GIFMetadata.frameDurations(
+                frameCount: 3,
+                maximumFrameCount: 2
+            ) { index in
+                scannedIndices.append(index)
+                return .milliseconds(100)
+            }
+        }
+        #expect(scannedIndices.isEmpty)
+    }
+
+    @Test("Frame metadata scan checks task cancellation between frames")
+    func frameMetadataCancellation() async {
+        let task = Task<[Duration], Error> {
+            try GIFMetadata.frameDurations(
+                frameCount: 3,
+                maximumFrameCount: 3
+            ) { index in
+                if index == 0 {
+                    withUnsafeCurrentTask { task in
+                        task?.cancel()
+                    }
+                }
+                return .milliseconds(100)
+            }
+        }
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+    }
 }
 
 private func gifLoopExtension(

@@ -271,6 +271,28 @@ struct ImageDecoderTests {
         }
     }
 
+    @Test(
+        "A non-positive animation frame policy is rejected",
+        arguments: [0, -1]
+    )
+    func invalidAnimationFrameConfiguration(_ maximumFrameCount: Int) {
+        #expect(
+            throws: ImageDecoderConfigurationError.invalidMaximumAnimationFrameCount
+        ) {
+            _ = try ImageDecoderConfiguration(
+                maximumAnimationFrameCount: maximumFrameCount
+            )
+        }
+    }
+
+    @Test("Default animation frame policy is 4096 frames")
+    func defaultAnimationFrameConfiguration() {
+        #expect(
+            ImageDecoderConfiguration.default.maximumAnimationFrameCount
+                == 4_096
+        )
+    }
+
     @Test("Output validation allows a safe undersized image")
     func undersizedOutput() throws {
         let target = try #require(
@@ -338,12 +360,16 @@ struct IrisAnimationTests {
         let source = try animatedSource(container.animation)
 
         #expect(source.frameCount == 2)
+        #expect(
+            source.frameDurations
+                == [.milliseconds(50), .milliseconds(200)]
+        )
+        #expect(source.estimatedDecodedByteCount(at: 0) == 32)
+        #expect(source.estimatedDecodedByteCount(at: 1) == 32)
 
         let session = source.makeSession()
         let first = try await session.frame(at: 0)
         let second = try await session.frame(at: 1)
-        #expect(first.duration == .milliseconds(50))
-        #expect(second.duration == .milliseconds(200))
 
         let firstPixel = try TestImageFactory.firstPixel(of: first.image)
         let secondPixel = try TestImageFactory.firstPixel(of: second.image)
@@ -439,7 +465,6 @@ struct IrisAnimationTests {
         _ = try await session.frame(at: 1)
         let repeated = try await session.frame(at: 0)
 
-        #expect(first.duration == repeated.duration)
         let firstPixel = try TestImageFactory.firstPixel(of: first.image)
         let repeatedPixel = try TestImageFactory.firstPixel(of: repeated.image)
         #expect(firstPixel.red == repeatedPixel.red)
@@ -500,6 +525,50 @@ struct IrisAnimationTests {
         #expect(try TestImageFactory.pixelSize(of: frame.image) == CGSize(width: 4, height: 2))
         #expect(TestImageFactory.logicalSize(of: container.image) == CGSize(width: 2, height: 1))
         #expect(TestImageFactory.logicalSize(of: frame.image) == CGSize(width: 2, height: 1))
+        #expect(source.estimatedDecodedByteCount(at: 0) == 32)
+        #expect(source.estimatedDecodedByteCount(at: 1) == 32)
+    }
+
+    @Test("GIF frame count accepts the configured boundary and rejects above it")
+    func frameCountAdmission() async throws {
+        let acceptedConfiguration = try ImageDecoderConfiguration(
+            maximumAnimationFrameCount: 2
+        )
+        let rejectedConfiguration = try ImageDecoderConfiguration(
+            maximumOutputPixelCount: 1,
+            maximumAnimationFrameCount: 2
+        )
+        let accepted = try TestImageFactory.animatedGIF(
+            durations: [0.05, 0.1]
+        )
+        let rejected = try TestImageFactory.animatedGIF(
+            durations: [0.05, 0.1, 0.15]
+        )
+
+        _ = try await ImageDecoder(configuration: acceptedConfiguration).decode(
+            accepted,
+            target: nil,
+            displayScale: 1
+        )
+        await #expect(
+            throws: ImageDecodingError.animationFrameLimitExceeded(
+                maximumFrameCount: 2,
+                requestedFrameCount: 3
+            )
+        ) {
+            _ = try await ImageDecoder(configuration: rejectedConfiguration).decode(
+                rejected,
+                target: nil,
+                displayScale: 1
+            )
+        }
+    }
+
+    @Test("RGBA frame estimate returns nil when byte arithmetic overflows")
+    func frameEstimateOverflow() {
+        let pixelSize = PixelSize(validWidth: UInt64.max, height: 2)
+
+        #expect(pixelSize.estimatedRGBAByteCount == nil)
     }
 
     @Test("GIF logical canvas is admitted before decoding a local frame")

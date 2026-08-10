@@ -11,9 +11,9 @@ import CoreGraphics
 ///
 /// Callers customize only `resourceKey`. Iris always appends the validated
 /// output geometry so images prepared for different targets or display scales
-/// cannot alias in the same store. Decoder and processor configuration are not
-/// encoded automatically; `resourceKey` must namespace incompatible results
-/// when they share a store.
+/// cannot alias in the same store. Decoder, processor, provider, account, and
+/// resource scopes are not encoded automatically; `resourceKey` must namespace
+/// incompatible results when they share a store.
 public struct ImageCacheKey<ResourceKey: Hashable & Sendable>: Hashable, Sendable {
     public let resourceKey: ResourceKey
 

@@ -19,16 +19,19 @@ import AppKit
 /// value already present in the backing store is treated as a cache miss.
 ///
 /// This endpoint and its backing logical keyspace form one final-result
-/// compatibility domain. Sharing them declares that decoder configuration and
-/// any result-affecting processing are compatible. Separate `ImageCache`
-/// instances do not isolate equal physical keys in a shared store.
+/// compatibility domain. Equal keys must identify interchangeable final images
+/// across decoder, processing, provider, account, and resource scopes. Separate
+/// `ImageCache` instances do not isolate equal physical keys in a shared store.
+/// The Pipeline may query this cache before its network provider prepares
+/// authentication or request headers.
 public final class ImageCache: Sendable {
     private let endpoint: any ImageCacheEndpoint
 
     /// Creates a cache in the backing store's final-result compatibility domain.
     ///
-    /// When incompatible configurations share a store, `keyProvider` must add
-    /// a stable namespace or the configurations must use distinct stores.
+    /// When incompatible result or provider scopes share a store, `keyProvider`
+    /// must add a stable scope namespace or those scopes must use distinct
+    /// physical stores or keyspaces.
     public init<ResourceKey, KeyProvider, Store>(
         keyProvider: KeyProvider,
         store: Store
@@ -45,9 +48,9 @@ public final class ImageCache: Sendable {
 
     /// Creates a cache keyed by the complete URL string.
     ///
-    /// Use this convenience only with a dedicated keyspace, or one shared by
-    /// configurations that produce compatible final images for the same URL
-    /// and output geometry.
+    /// The URL-only resource key adds no decoder, provider, or account scope.
+    /// Use this convenience only with a dedicated keyspace, or one in which the
+    /// same URL and output geometry always identify interchangeable final images.
     public convenience init<Store>(
         store: Store
     ) where Store: ImageStoring<ImageCacheKey<String>> {

@@ -51,7 +51,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 对外边界首先保证可替换和可观测，具体实现不应绑死 Pipeline。
 - `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期、I/O 与细粒度观测，但不认识 `ImageRequest`。
 - `ImageCache` 与 `ImageDataCache` 是配置完成的、request-facing `final class` endpoint。它们把 `CacheKeyProviding`、Store 与 Iris 的 Key/Identity 规则绑定为同一 scope，再作为实例注入 Pipeline。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
-- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。共享表示组合者确认相关 Pipeline 的 Decoder 链、解码配置与未来 Processor 语义在相同资源和 geometry 下可互换；不兼容的 Pipeline 必须使用不同 endpoint，并通过不同 Store 或带稳定 namespace 的 Resource Key 隔离物理 keyspace。endpoint scope 只隔离进程内 Work，不能单独阻止共享 Store 上的 Key 冲突。
+- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
 - 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
 - 两类 Cache endpoint 的 Resource Key namespace 都只隔离 keyed access；共享同一 configured Store 同时表示共享 `removeAll` 的 bulk-clear domain。需要独立清空时必须使用不同 Store，或由具体 Store 自己拥有 namespace/物理目录及其清理范围。
 - 两类缓存都保留可定制的 Key，但 Value 由 Iris 固定：一级图片缓存固定为最终可展示的 `PlatformImage`，二级数据缓存固定为原始 encoded `Data`。用户不能将 Value 替换为 `ImageContainer` 或其他业务模型。
@@ -76,7 +76,9 @@ Latte 可以继续独立发展。Iris Core 当前不计划强制依赖 Latte；�
 
 Iris 的顶层图片来源是 `URL`，而不是调用方预先构造的 `URLRequest`。`URL` 表达要加载的图片资源；最终 `URLRequest` 是网络层根据资源和当前运行环境生成的执行产物。
 
-`ImageRequest` 是公开加载入口，只保存调用方的结果意图：最终 URL、可选的最大 point-size `target`，以及已经从 UI 环境解析完成的 `displayScale`。`target == nil` 只表示不按展示尺寸降采样；`displayScale` 仍决定最终 `PlatformImage` 的逻辑尺寸。Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
+`ImageRequest` 是公开加载入口，只保存调用方的结果意图：最终 URL，以及已经解析完成的 output geometry。显式 geometry 由可选的 point-size `target` 与 `displayScale` 组成；`target` 按每条边 `ceil(target × displayScale)` 解析为真正约束解码的 pixel bound，因此不是精确输出尺寸，换算回 points 时每条边存在小于 `1 / displayScale` 的向上取整余量。`target == nil` 只表示不按展示尺寸降采样，`displayScale` 仍决定最终 `PlatformImage` 的逻辑尺寸。
+
+无 UI 环境的 Core convenience `ImageRequest(url:)` 明确定义为“保持原始像素、`@1x` representation”，不猜测全局主屏幕。只要调用方提供 point target，就必须同时提供具体 display scale。SwiftUI/UIKit Presentation 从实际 Environment/Trait 取得 scale 后构造显式 Request；环境 scale 改变会形成新的 output geometry 与 Load identity。Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
 网络自定义不再拆成公共的“请求构造”与“网络传输”插槽。配置完成的 `ImageNetworkProvider` 完整拥有请求准备、Identity、执行与响应转换，并作为一个稳定依赖传入 Pipeline；当前不引入第三个 Attempt 层级。
 
@@ -162,7 +164,7 @@ public protocol ImageDecoding: Sendable {
 - `nil` 表示不识别当前 Data，Pipeline 继续下一个 Decoder；
 - 返回 Container 表示完成；
 - 识别格式后的损坏、资源拒绝或解码失败必须抛错并终止 fallback；
-- `target` 是可选的最大 point 边界，不是精确输出尺寸；Raster 默认只缩小，Vector 可以按目标栅格化；
+- `target` 是可选的 point-size 降采样意图；Decoder 先按每条边向上取整为 resolved pixel bound，后者才是最大输出边界。安全的 undersize 合法，Raster 默认只缩小，Vector 可以按目标栅格化；
 - `displayScale` 始终存在。Poster 和延迟动画帧都必须遵守它，即使 `target == nil`。
 
 Pipeline 初始化时取得完整、有序的 Decoder 数组；自定义数组是完整替换，不会隐式追加 `ImageDecoder`。Decoder 实例在 Pipeline 生命周期内复用，可能被多个 Decode Work 并发调用，其输出配置不得热变更。
@@ -170,6 +172,8 @@ Pipeline 初始化时取得完整、有序的 Decoder 数组；自定义数组�
 网络返回的 Data 与二级数据缓存命中的 Data 进入同一条 Decoder 链。格式扩展不再拆成 `ImageDataDecoder` 与 `ImageContainerProvider`，也不增加独立 Detector 或 ImageRepresentation 阶段；具体 Decoder 在内部完成格式探测、Platform Image 解码和 animation source 构造。
 
 当前内置 ImageIO 解码与 GIF 动画；SVG 是首版目标，但 Decoder 迁移与多平台依赖门禁尚未落地。QOI 作为 ImageIO 完全不支持的 Raster 格式，用来验证第三方 Decoder 边界，但不要求首版内置。
+
+默认 Decoder 的 `maximumAnimationFrameCount` 在读取 source frame count 后、分配 durations 等 O(frameCount) metadata 容器或逐帧扫描前做动画准入；默认值为 `4_096` 且必须为正数。扫描每一帧前检查 Task cancellation。该限制只约束 Iris 自有的 O(frameCount) metadata 工作，不声称能中断同步的 `CGImageSourceGetCount`，也不代表整个动画解码的累计内存预算。
 
 ImageDecoding 协议可以跨平台，具体实现不强制覆盖全部平台。`PlatformImage` 是公共的编译期平台别名，在 UIKit 平台等同于 `UIImage`，在 AppKit 平台等同于 `NSImage`；仅支持 UIKit 的 Decoder 可以只在对应平台编译和注册，不需要同时实现 NSImage 路径。
 
@@ -191,7 +195,22 @@ DecodeWorkIdentity
 - Decoder Session、priority 和执行策略不进入结果 Identity；
 - Work Identity 整体不可持久化，也不复用为最终图片缓存 Key；最终结果兼容性由配置完成的 Image Cache endpoint 与 backing logical keyspace 边界承担。
 
-Pipeline 在 Decode 之外使用两个完整 Load Identity：`CachedImageLoadWorkIdentity` 组合 Cache access 与 output geometry，共享 Cache-only read → Decode；`NetworkImageLoadWorkIdentity` 再组合 `ImageNetworkRequestIdentity`，共享回源、Decode 与回写。不同 geometry 的 Load 仍可在内部共享同一 Network Work。
+Pipeline 在 Decode 之外使用两个彼此独立、不是继承关系的完整 Load Identity：
+
+```text
+CachedImageLoadWorkIdentity
+= ImageDataCacheAccessIdentity
++ ImageCacheAccessIdentity?
++ output geometry
+
+NetworkImageLoadWorkIdentity
+= ImageNetworkRequestIdentity
++ ImageDataCacheAccessIdentity?
++ ImageCacheAccessIdentity?
++ output geometry
+```
+
+`CachedImageLoadWorkIdentity` 只在配置 Data Cache 时存在，共享 Cache-only read → Decode；`NetworkImageLoadWorkIdentity` 独立组合本次实际配置的 Cache access，共享回源、Decode 与回写。仅配置 Image Cache 时不存在 Cached Load，但 Network Identity 仍包含 Image Cache access。不同 geometry 的 Load 仍可在内部共享同一 Network Work。
 
 两个 Load Identity 都只服务当前 Pipeline 中进行中的工作，不是持久图片身份或 Cache Key。未配置 Cache 时，Network-capable Identity 自然退化为 Network Request Identity + output geometry。
 
@@ -254,7 +273,7 @@ ImageProcessor 是否继续作为独立公共插槽、它与 Decoder 的阶段�
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
   - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Work Pool；
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
-  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由稳定资源身份、output geometry 与未来 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
+  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Provider / 账号 / 资源 scope 的稳定资源身份、output geometry 与未来 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
 - 派生 Work Identity 只组合对应阶段所需的基础身份与结果语义：
   - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + output geometry`；
@@ -361,11 +380,10 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 ## 仍待后续讨论
 
 - Iris 内建的 Memory/File Store、稳定物理 Key 编码、具体淘汰算法与完整观测事件；
-- Processor 结果语义进入最终 Image Cache Key 的具体编码；不同 Pipeline 只有在结果语义兼容时才可共享同一 endpoint/keyspace；
+- Processor 结果语义进入最终 Image Cache Key 的具体编码；不同 Pipeline 只有在结果语义及 Provider / 账号 / 资源 scope 都兼容时才可共享同一 endpoint/keyspace；
 - Process 等尚未实施的下游工作合并 Key、阶段边界和 Consumer 状态机；
 - Task Pool 的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
-- `ImageAnimation`、animation source 与类型擦除的最终命名、可见性和细部 Swift API；其静态/动态领域语义及 Source/Session 并发边界已在 Decoding 方案冻结；
 - Processor 作用于动态图片时的语义、缓存身份与不支持策略；
 - 播放扩展的模块归属、生命周期和公共 API；
 - SwiftUI/UIKit 公共 API 的具体形状；

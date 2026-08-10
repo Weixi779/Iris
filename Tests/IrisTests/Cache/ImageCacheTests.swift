@@ -143,7 +143,7 @@ struct ImageCacheTests {
         #expect(cache.value(for: request) == nil)
     }
 
-    #if canImport(AppKit)
+    #if !canImport(UIKit) && canImport(AppKit)
     @Test("Multiple static AppKit representations are admitted")
     func multipleStaticRepresentationsAreNotAnimation() throws {
         let store = TestImageStore<ImageCacheKey<String>>()

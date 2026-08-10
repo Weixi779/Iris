@@ -10,26 +10,41 @@ import ImageIO
 
 public struct ImageDecoderConfiguration: Hashable, Sendable {
     public static let defaultMaximumOutputPixelCount: UInt64 = 4_096 * 4_096
+    public static let defaultMaximumAnimationFrameCount = 4_096
     public static let `default` = Self(
-        uncheckedMaximumOutputPixelCount: defaultMaximumOutputPixelCount
+        uncheckedMaximumOutputPixelCount: defaultMaximumOutputPixelCount,
+        uncheckedMaximumAnimationFrameCount: defaultMaximumAnimationFrameCount
     )
 
     public let maximumOutputPixelCount: UInt64
+    public let maximumAnimationFrameCount: Int
 
-    public init(maximumOutputPixelCount: UInt64) throws {
+    public init(
+        maximumOutputPixelCount: UInt64 = defaultMaximumOutputPixelCount,
+        maximumAnimationFrameCount: Int = defaultMaximumAnimationFrameCount
+    ) throws {
         guard maximumOutputPixelCount > 0 else {
             throw ImageDecoderConfigurationError.invalidMaximumOutputPixelCount
         }
+        guard maximumAnimationFrameCount > 0 else {
+            throw ImageDecoderConfigurationError.invalidMaximumAnimationFrameCount
+        }
         self.maximumOutputPixelCount = maximumOutputPixelCount
+        self.maximumAnimationFrameCount = maximumAnimationFrameCount
     }
 
-    private init(uncheckedMaximumOutputPixelCount: UInt64) {
+    private init(
+        uncheckedMaximumOutputPixelCount: UInt64,
+        uncheckedMaximumAnimationFrameCount: Int
+    ) {
         maximumOutputPixelCount = uncheckedMaximumOutputPixelCount
+        maximumAnimationFrameCount = uncheckedMaximumAnimationFrameCount
     }
 }
 
 public enum ImageDecoderConfigurationError: Error, Equatable, Sendable {
     case invalidMaximumOutputPixelCount
+    case invalidMaximumAnimationFrameCount
 }
 
 public struct ImageDecoder: ImageDecoding {
@@ -62,6 +77,17 @@ public struct ImageDecoder: ImageDecoding {
         guard animationKind != .unsupported else {
             throw ImageDecodingError.animatedImageSupportUnavailable
         }
+        let animationSource: IrisAnimationSource? = if animationKind == .gif {
+            try IrisAnimationSource(
+                data: data,
+                source: source,
+                descriptor: descriptor,
+                outputGeometry: outputGeometry,
+                configuration: configuration
+            )
+        } else {
+            nil
+        }
         try Task.checkCancellation()
         let decoded = try source.decodedImage(
             at: 0,
@@ -75,18 +101,9 @@ public struct ImageDecoder: ImageDecoding {
         )
         try Task.checkCancellation()
 
-        guard animationKind != .none else {
+        guard let animationSource else {
             return ImageContainer(image: image, animation: .poster)
         }
-        guard animationKind == .gif else {
-            throw ImageDecodingError.animatedImageSupportUnavailable
-        }
-        let animationSource = try IrisAnimationSource(
-            data: data,
-            descriptor: descriptor,
-            outputGeometry: outputGeometry,
-            configuration: configuration
-        )
         return ImageContainer(
             image: image,
             animation: .animated(try AnyImageAnimationSource(animationSource))

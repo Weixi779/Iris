@@ -37,7 +37,7 @@ Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安�
 
 `ImageCache` 与 `ImageDataCache` 是配置完成的、request-facing `final class` endpoint。它们把 `CacheKeyProviding`、Store 与 Iris 的 Key/Identity 规则绑定为一个 scope，可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 endpoint 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
-一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。把同一 endpoint 交给多个 Pipeline，表示组合者确认它们的 Decoder 链、解码配置以及未来 Processor 在相同资源和 output geometry 下产生可互换结果。Iris 不把 Decoder namespace 逐请求塞进 Key：不兼容的 Pipeline 应使用不同 endpoint，并通过不同 Store 或带稳定 namespace 的 Resource Key 隔离 backing keyspace。仅创建不同 endpoint 不足以隔离仍共享相同 Store 与物理 Key 的结果；endpoint scope 只隔离进程内 Work Identity。
+一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。把同一 endpoint 交给多个 Pipeline，就是组合者对上述兼容性的追认；仅创建不同 endpoint 只隔离进程内 Work Identity，不能隔离共享 Store 中的相同物理 Key。
 
 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Data Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都对应可互换的 encoded bytes。若同一 URL 在不同 scope 下可能返回不同 bytes，必须使用稳定 namespaced Data Key 或不同 Store；创建不同 endpoint 只隔离 Work Identity，不能隔离相同物理 Key。
 
@@ -107,7 +107,7 @@ ImageCacheKey<ResourceKey>
 - 默认 Key Provider 使用完整最终 URL，保留 path、query 与 CDN 尺寸参数。
 - Image Cache 总由 Iris 追加 target/displayScale 对应的 output geometry；Data Cache Key 不包含这些输出语义。
 - Cache access identity 保留 endpoint scope、具体 Key 类型和值相等性，但不持久，也不充当物理 Key。
-- Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder 或 Processor 配置兼容。
+- Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder、Processor 或 Provider / 账号 / 资源 scope 兼容。
 - Data Cache Key 只在所属 encoded-resource compatibility domain 内有意义；它不会自动包含 Provider 的账号、认证或 Header scope。
 
 Pipeline 使用四个独立 Work Identity：

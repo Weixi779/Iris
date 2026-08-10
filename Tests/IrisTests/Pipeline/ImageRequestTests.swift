@@ -12,6 +12,16 @@ import Testing
 
 @Suite("Image request")
 struct ImageRequestTests {
+    @Test("URL convenience requests original pixels represented at 1x")
+    func originalAt1xConvenience() {
+        let request = ImageRequest(url: TestURL.value)
+
+        #expect(request.url == TestURL.value)
+        #expect(request.target == nil)
+        #expect(request.displayScale == 1)
+        #expect(request.outputGeometry == .originalAt1x)
+    }
+
     @Test("Original-size requests retain an explicit display scale")
     func originalSize() throws {
         let request = try ImageRequest(

@@ -106,7 +106,25 @@ min(200 MiB, physicalMemory / 10)
 
 ## Pipeline 交接
 
-Data Cache lookup 发生在 `ImageNetworkProvider.request(for:)` 之前，因此 Provider 尚未准备 Token、Header、签名或其他认证上下文。Network Request Identity 不能反向保护 Data Cache Key：若相同 URL 在不同 Provider 或账号 scope 下可能对应不同 bytes，组合者必须为 `ImageDataCache` 使用稳定 namespaced Key 或不同 Store。共享 Data endpoint 或 backing keyspace 即声明相同 Data Key 对这些 scope 都代表可互换的 encoded bytes。
+Image Cache 与 Data Cache lookup 都发生在
+`ImageNetworkProvider.request(for:)` 之前，因此 Provider 尚未准备
+Token、Header、签名或其他认证上下文。Network Request Identity
+不能反向保护任一 Cache Key：
+
+- `ImageCache` 与 backing keyspace 构成 final-result compatibility domain。
+  共享表示相同 Image Key 在 Provider、账号、资源以及解码/处理
+  scope 下都对应可互换的最终图片。
+- `ImageDataCache` 与 backing keyspace 构成 encoded-resource compatibility
+  domain。共享表示相同 Data Key 在相关 Provider 与账号 scope 下都对应
+  可互换的 encoded bytes。
+
+两个 compatibility domain 独立判断、独立隔离：
+
+- encoded bytes 不可互换时，只需为 Data Key 加入稳定 namespace，或使用
+  不同 Data Store/keyspace；
+- 最终图片不可互换时，只需为 Image Resource Key 加入稳定 namespace，
+  或使用不同 Image Store/keyspace；
+- 只有两个结果都不可互换时，才同时隔离两类 Key。
 
 ```text
 URL
@@ -121,7 +139,17 @@ URL
 
 Pipeline 在最终不可变 bytes 形成后创建 `EncodedDataWorkIdentity`。它是一次进程内 snapshot 证明，不由 Provider 创建，也不能持久化为 Cache Key。
 
-外层 Image Work 使用 Request Identity 与 output geometry 合并完整 Load；内层 Network Work 仍只使用 Request Identity，因此不同 target/scale 可以共享相同 encoded response。
+外层 Network-capable Image Work 的完整身份是：
+
+```text
+NetworkImageLoadWorkIdentity
+= ImageNetworkRequestIdentity
++ ImageDataCacheAccessIdentity?
++ ImageCacheAccessIdentity?
++ output geometry
+```
+
+Cache access 决定这次完整 Load 可以读取和回写的逻辑 keyspace；相同 Request Identity 与 geometry、不同 Cache access 只能共享内层 Network Work，不能合并整条 Decode/回写链路。未配置对应 Cache 时省略该 access；两类 Cache 都未配置时才退化为 Request Identity + output geometry。内层 Network Work 始终只使用 Request Identity，因此不同 target/scale 仍可共享相同 encoded response。
 
 ## 错误边界
 

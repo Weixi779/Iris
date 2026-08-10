@@ -54,12 +54,11 @@ actor AnimationFrameReader: ImageAnimationSession {
         let detached = try detachedGIFFrame(decoded)
         try Task.checkCancellation()
 
-        return try ImageAnimationFrame(
+        return ImageAnimationFrame(
             image: platformImage(
                 from: detached,
                 scale: outputGeometry.displayScale
-            ),
-            duration: GIFMetadata.frameDuration(at: index, in: source)
+            )
         )
     }
 

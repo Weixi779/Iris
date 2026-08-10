@@ -28,6 +28,41 @@ enum GIFMetadata {
         )
     }
 
+    static func frameDurations(
+        in source: CGImageSource,
+        frameCount: Int,
+        maximumFrameCount: Int
+    ) throws -> [Duration] {
+        try frameDurations(
+            frameCount: frameCount,
+            maximumFrameCount: maximumFrameCount
+        ) { index in
+            frameDuration(at: index, in: source)
+        }
+    }
+
+    static func frameDurations(
+        frameCount: Int,
+        maximumFrameCount: Int,
+        durationAtIndex: (Int) -> Duration
+    ) throws -> [Duration] {
+        guard frameCount <= maximumFrameCount else {
+            throw ImageDecodingError.animationFrameLimitExceeded(
+                maximumFrameCount: maximumFrameCount,
+                requestedFrameCount: frameCount
+            )
+        }
+
+        var durations: [Duration] = []
+        durations.reserveCapacity(frameCount)
+        for index in 0 ..< frameCount {
+            try Task.checkCancellation()
+            durations.append(durationAtIndex(index))
+        }
+        try Task.checkCancellation()
+        return durations
+    }
+
     static func repetition(in data: Data) -> ImageAnimationRepetition {
         guard let loopCount = loopCount(in: data) else {
             return .finite(additionalRepeatCount: 0)

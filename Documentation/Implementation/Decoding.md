@@ -1,6 +1,6 @@
 # Decoding 实施方案
 
-> 状态：ImageIO 静态解码、GIF 动画与 Pipeline 编排已经落地；SVG 尚待迁移。
+> 状态：ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 尚待迁移。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Work Pool 实施方案](WorkPool.md)
 
@@ -31,7 +31,7 @@ public protocol ImageDecoding: Sendable {
 - Container：完成解码；
 - `throw`：已经认领格式但失败，终止 fallback。
 
-`target` 是可选的最大 point-size 边界。`nil` 只表示不按展示尺寸降采样。`displayScale` 始终存在，并同时约束 Poster 和延迟动画帧的 PlatformImage representation。
+`target` 是可选的 point-size 降采样意图，不是精确输出尺寸。每条边按 `ceil(target × displayScale)` 解析，resolved pixel target 才是真正的最大输出边界；换算回 points 时允许小于 `1 / displayScale` 的向上取整余量。`nil` 只表示不按展示尺寸降采样。`displayScale` 始终存在，并同时约束 Poster 和延迟动画帧的 PlatformImage representation。
 
 Pipeline 初始化时取得完整、有序的 Decoder 数组。自定义数组是完整替换，不会自动追加 `ImageDecoder`；Decoder 值在 Pipeline 生命周期内复用，必须允许并发调用且不能热改输出配置。
 
@@ -82,11 +82,13 @@ Data
 → ImageContainer
 ```
 
-内置实现把 `target × displayScale` 向上取整为 internal `ResolvedPixelTarget`。没有 target 时保持源像素；无论是否存在 target，最终 PlatformImage 都使用显式 displayScale。
+内置实现把 `target × displayScale` 的每条边向上取整为 internal `ResolvedPixelTarget`。没有 target 时保持源像素；无论是否存在 target，最终 PlatformImage 都使用显式 displayScale。Core `ImageRequest(url:)` convenience 为这条原图路径显式提供 `@1x`，不是 Decoder 自己猜测屏幕环境。
 
-静态图和 GIF 帧共享无状态 ImageIO primitive，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
+静态图和 GIF 帧共享无状态 ImageIO primitive，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Resolved pixel target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
 
-`ImageDecoderConfiguration.maximumOutputPixelCount` 在像素创建前后都执行。当前策略只约束单个输出画布，不声称覆盖动画总帧成本、并发 Decode 总预算或 HDR 精确 byte cost。
+`ImageDecoderConfiguration.maximumOutputPixelCount` 在像素创建前后都执行。`maximumAnimationFrameCount` 必须为正数，默认 `4_096`；Decoder 在获得 source frame count 后、分配 durations 等 O(frameCount) metadata 容器或开始逐帧扫描前拒绝超限动画，并在遍历每一帧前检查 Task cancellation。
+
+Frame-count policy 只约束 Iris 自有的 O(frameCount) metadata 分配与查询，不声称能够中断同步的 `CGImageSourceGetCount`。像素上限仍只约束单个输出画布；两项 policy 都不代表动画全部帧、并发 Decode 或 HDR 精确 byte cost 的总内存预算。
 
 ## ImageContainer 与动画
 
@@ -100,7 +102,7 @@ ImageContainer
 
 `image` 始终可立即展示。`.animated` 表示还存在格式无关的 Animation Source，不表示正在播放。
 
-默认 GIF Source 保存 encoded Data、Descriptor、resolved pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同几何、准入和 scale。播放器、Timeline、暂停恢复和 UI 生命周期属于后续展示扩展。
+默认 GIF Source 保存 encoded Data、Descriptor、resolved pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同几何、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；Presentation 只消费通过准入后冻结的时间线 metadata，并负责播放器、暂停恢复和 UI 生命周期。
 
 ## 并发与取消
 
@@ -118,6 +120,7 @@ ImageContainer
 - target nil 时静态图、GIF Poster 与 Frame 保留 displayScale；
 - ImageIO 原尺寸、target downsample、orientation、undersize 与像素准入；
 - GIF 循环、Session 隔离、重复取帧和帧 detach；
+- 动画 frame-count 上下界、超限时不分配逐帧 metadata，以及 metadata 遍历期间取消；
 - Consumer 独立取消及最后 Consumer 取消。
 
 ## 后续

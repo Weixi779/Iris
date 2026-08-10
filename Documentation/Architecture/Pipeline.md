@@ -10,6 +10,8 @@ public struct ImageRequest: Sendable {
     public let target: CGSize?
     public let displayScale: CGFloat
 
+    public init(url: URL)
+
     public init(
         url: URL,
         target: CGSize? = nil,
@@ -32,8 +34,10 @@ public final class ImagePipeline: Sendable {
 `ImageRequest` 只描述调用方想要的结果：
 
 - `url` 是已经解析完成的最终资源 URL；
-- `target` 是可选的最大逻辑尺寸，单位 points；
-- `displayScale` 是 UI 环境已经解析完成的具体倍率，即使 target 为空也保留；
+- `target` 是可选的 point-size 降采样意图，不是精确输出尺寸；每条边按 `ceil(target × displayScale)` 解析，resolved pixel target 才是真正的最大输出边界，换算回 points 时允许小于 `1 / displayScale` 的向上取整余量；
+- `displayScale` 是已经解析完成的具体倍率，即使 target 为空也保留；
+- `ImageRequest(url:)` 是无环境的确定性 convenience：保持原始像素并使用 `@1x` representation；它不代表自动选择当前屏幕倍率；
+- 只要调用方提供 point target，就必须同时提供显式 display scale；直接调用 Pipeline 时由调用方完成这个解析；
 - 非法 target、scale 与像素溢出在 Request 构造时拒绝；
 - Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
@@ -57,7 +61,7 @@ Pipeline 使用引用语义，但不是 Actor。四个 WorkPool Actor 分别拥�
 
 `ImageCache` 与 `ImageDataCache` 是可选的、配置完成的 `final class` endpoint。Pipeline 只依赖它们的 request-facing 语义；已知 Key 后的状态、算法和 I/O 由 endpoint 内部的 `ImageStoring` / `ImageDataStoring` 实现拥有。Pipeline 不拆解 Store 层级，也不热改 Cache 配置。
 
-一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。多个 Pipeline 共享它，即表示组合者确认 Decoder、配置与未来 Processor 的结果兼容；不兼容的 Pipeline 必须使用不同 endpoint，并以不同 Store 或稳定 namespaced Resource Key 隔离物理 Key。endpoint scope 本身只隔离 Work Identity，Resource Key namespace 只隔离 keyed operation；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
+一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、未来 Processor 以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Provider 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
 
 一个 Data Cache endpoint 与其 backing logical keyspace 是一个 encoded-resource compatibility domain。Pipeline 在调用 Provider 准备 Token、Header 或认证上下文之前查询它；共享 endpoint 或物理 keyspace 即表示相同 Data Key 对相关 Provider 与账号 scope 都能安全复用。若同一 URL 可能因 scope 不同而返回不同 bytes，组合者必须使用稳定 namespaced Data Key 或不同 Store。
 
@@ -135,6 +139,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - 相同 Network Identity、不同 target/displayScale 的 Network 共享、Decode 分流与取消隔离；
 - Data lookup/insert 错误透传，Network decode 失败不回写；
 - `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
+- URL-only Core convenience 保持原始像素并生成 `@1x` PlatformImage；
 - target nil 时 Poster 与动画帧的显式 displayScale；
 - ordered fallback、claimed failure 和 unsupported format；
 - Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
