@@ -1,0 +1,474 @@
+# Presentation 实施方案
+
+> 状态：首个 checkpoint 已落地，覆盖统一图片入口、UIKit/SwiftUI 各自的加载生命周期、默认静态展示与可选动画播放。
+
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Decoding 实施方案](Decoding.md)
+
+## 边界
+
+Presentation 保存 URL/point-target 意图或接收已解析的 `ImageRequest`，再通过配置完成的 `ImagePipeline` 取得 `ImageContainer`：
+
+```text
+“URL + point target + UI environment” / resolved ImageRequest
+→ resolved ImageRequest
+→ ImagePipeline.image(for:)
+→ ImageContainer
+→ Platform Presentation
+```
+
+它负责：
+
+- 同一展示目标上的请求替换、取消和迟到结果隔离；
+- 立即展示 `container.image`；
+- 在安装动画展示能力时，为 `.animated` 创建独立播放会话；
+- 把 UIKit/SwiftUI 生命周期转换为明确的加载与播放状态；
+- 更新当前平台图片。
+
+它不解释 URL、缓存来源、Decoder、GIF/WebP/APNG 等具体格式，也不参与 Pipeline Work 合并。Pipeline 成功交付 `ImageContainer` 后，后续播放失败不能反向改写这次 Load 的终值。
+
+## 动画时间线
+
+旧模型只在 `ImageAnimationFrame` 解码完成后交付帧时长，无法让 Player 预先建立绝对 Timeline。当前模型将不可变时间线提升到 Source，使 Player 可以在掉帧时直接确定目标帧，而不必顺序补解并累计漂移。
+
+领域签名为：
+
+```swift
+public protocol ImageAnimationSource: Sendable {
+    var frameDurations: [Duration] { get }
+    var repetition: ImageAnimationRepetition { get }
+
+    func estimatedDecodedByteCount(at index: Int) -> Int?
+    func makeSession() -> any ImageAnimationSession
+}
+
+public extension ImageAnimationSource {
+    var frameCount: Int { frameDurations.count }
+
+    func estimatedDecodedByteCount(at index: Int) -> Int? { nil }
+}
+
+public struct ImageAnimationFrame: @unchecked Sendable {
+    public let image: PlatformImage
+
+    public init(image: PlatformImage) {
+        self.image = image
+    }
+}
+
+public protocol ImageAnimationSession: Actor {
+    func frame(at index: Int) async throws -> ImageAnimationFrame
+}
+```
+
+- `frameCount` 由 `frameDurations.count` 得到，不保留两份可能冲突的事实；
+- `AnyImageAnimationSource` 构造时读取一次 durations，并对每个有效 index 调用一次 `estimatedDecodedByteCount(at:)`，把结果冻结为逐帧 cost snapshot；同时校验至少两帧、全部时长大于零、总时长可安全表达；
+- 默认 `ImageDecoder` 在 Source 构造前由配置完成的 `maximumAnimationFrameCount` 执行 metadata 准入，默认上限为 4,096 且配置值必须大于零；
+- 默认 Decoder 在分配 durations 等 O(n) metadata 容器前拒绝超限帧数，逐帧 metadata 扫描期间检查 Task cancellation，且不保留 ImageIO property dictionary；自定义 Decoder 对自己产生的 Source 承担对等准入责任；
+- Presentation 只消费已准入的时间线，不二次扫描 metadata，也不用网络字节上限代替帧数准入；
+- duration 从 Frame 移到 Source，避免 Timeline metadata 与帧返回值形成两套真相；
+- `estimatedDecodedByteCount(at:)` 只在有效 index 上调用；非空值必须大于零，否则 `AnyImageAnimationSource` 构造失败，`nil` 表示无法可靠估算；后续查询只读取 snapshot，不再调用底层 Source；
+- cost 是预取调度与保留的启发式预算，不是资源安全上限；真正的像素准入仍由 Decoder policy 负责；
+- `ImageAnimationFrame` 保留为 `@unchecked Sendable` 的跨 Actor 图片交付边界，不再承载时间线或预取政策；
+- GIF Source 在构造时只读取所有帧 metadata，像素仍由每个 Session 按需解码；默认 GIF cost 使用归一化输出画布的 `width × height × 4` 估算每帧保留的 RGBA raster bytes，算术无法安全表达时返回 `nil`；它不估算解码期间的瞬时峰值；
+- `container.image` 是立即可展示图片，但公共合同不保证它等于动画第零帧，因此正式播放仍必须向 Session 请求 frame 0。
+
+这是动画播放本身所需的 Core 领域签名调整。它不引入新的 Pipeline Stage、Descriptor 公共类型或格式专用接口。
+
+## 所有权
+
+```mermaid
+flowchart TD
+    Pipeline["configured ImagePipeline"] --> Container["ImageContainer"]
+    Container --> Image["immediate PlatformImage"]
+    Container --> Animation["ImageAnimation"]
+    Animation -->|"animated"| Source["shareable immutable Source"]
+
+    UIKitHost["UIKit Host + Load Token"] --> UIKitPlayer["Player instance"]
+    SwiftUIHost["SwiftUI Loader + Load Token"] --> SwiftUIPlayer["Player instance"]
+
+    Source --> UIKitSession["independent Session"]
+    Source --> SwiftUISession["independent Session"]
+    UIKitSession --> UIKitPlayer
+    SwiftUISession --> SwiftUIPlayer
+
+    DisplayLink["CADisplayLink"] --> UIKitPlayer
+    TimelineView["TimelineView"] --> SwiftUIPlayer
+    UIKitPlayer --> UIKitOutput["UIKit image update"]
+    SwiftUIPlayer --> SwiftUIOutput["SwiftUI state update"]
+```
+
+- Container 与 Source 可以被共享；它们不持有 Timer、当前帧或播放进度；
+- `AnyImageAnimationSource` 的副本共享一个进程内 instance identity；重新 type-erase 得到新的 identity。SwiftUI 动画 Renderer 只用它与即时图片引用、预取预算决定 Presentation Model 是否重建，它不是 Work Identity、Cache Key 或持久资源身份；
+- 每个实际展示 Consumer 独占一个 Player；
+- 每个 Player 从 Source 创建自己的 `ImageAnimationSession`；
+- Player、加载 Token 和帧 Token 都属于展示实例，不进入 Pipeline 或 Cache；
+- UIKit 与 SwiftUI 共享 Player 实现，不共享平台生命周期对象。
+
+首版仍保持单一 `Iris` SwiftPM target，只按 `Presentation/Animation`、`Presentation/UIKit` 和 `Presentation/SwiftUI` 组织物理目录。等公共边界稳定且独立发布或依赖收益成立后，再讨论拆 target。
+
+## 公共展示入口
+
+静态与动态内容使用同一个 `NetworkImageView` / `NetworkImage` 入口。调用方可以为任意 URL 长期使用动画 Renderer，不需要预先判断格式。
+
+UIKit 公共形态：
+
+```swift
+@MainActor
+public protocol ImageViewRendering: AnyObject {
+    var contentView: UIView { get }
+
+    func display(_ container: ImageContainer)
+    func reset()
+    func setActive(_ isActive: Bool)
+}
+
+@MainActor
+public final class NetworkImageView: UIView {
+    public init(
+        pipeline: ImagePipeline,
+        renderer: some ImageViewRendering
+    )
+
+    public func setImage(with url: URL?, target: CGSize? = nil)
+    public func setImage(_ request: ImageRequest?)
+    public func cancelImageRequest()
+    public func reset()
+}
+```
+
+SwiftUI 公共形态：
+
+```swift
+@MainActor
+public protocol NetworkImageRendering {
+    associatedtype Content: View
+
+    @ViewBuilder
+    func content(for container: ImageContainer) -> Content
+}
+
+@MainActor
+public struct NetworkImage<Renderer: NetworkImageRendering>: View {
+    public init(
+        _ url: URL?,
+        target: CGSize? = nil,
+        pipeline: ImagePipeline,
+        renderer: Renderer
+    )
+
+    public init(
+        request: ImageRequest?,
+        pipeline: ImagePipeline,
+        renderer: Renderer
+    )
+}
+```
+
+内置动画能力通过可直接构造的 Renderer 接入，不要求调用方实现 Player：
+
+```swift
+@MainActor
+public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
+    public var playsAnimation: Bool
+
+    public init(
+        playsAnimation: Bool = true,
+        prefetchByteLimit: UInt = 16 * 1024 * 1024
+    )
+}
+
+@MainActor
+public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
+    public init(
+        playsAnimation: Bool = true,
+        prefetchByteLimit: UInt = 16 * 1024 * 1024
+    )
+}
+```
+
+- `playsAnimation` 表达调用方意图，不是 Player 当前是否正在 tick 的状态；`false` 保留当前图片，`true` 在 active 时按 Source repetition 播放；
+- UIKit 属性变化直接同步给当前 Player；SwiftUI Renderer 值变化同步给其 Presentation Model，不重新加载图片；
+- `prefetchByteLimit == 0` 关闭预取，只保留当前展示图片；
+- Player 仍是 internal 实现细节，调用方不需要也不能绕过 Renderer 直接驱动它。
+
+两端都提供默认静态 Renderer 的便利初始化；动画 Renderer 也是通用 Renderer，收到 `.poster` 时正常静态展示。首个 checkpoint 由两种内置实现共同验证 Renderer 是静态与动画展示共享的替换边界；Player 自身不抽协议。
+
+Pipeline 在 Host 构造时注入并保持不变。首个 checkpoint 不增加全局 Pipeline、Environment Pipeline、自动 View 尺寸测量或运行中热换配置。
+
+### URL 意图与 displayScale
+
+Core `ImageRequest` 是已解析的 Pipeline 请求：带 point target 时必须显式给出 `displayScale`，直接调用 `ImagePipeline.image(for:)` 不猜测屏幕或 UI 环境。`ImageRequest(url:)` 是无 target 的确定性 convenience，表示保留原始像素并以 `@1x` 构造 PlatformImage。
+
+Presentation 的 URL convenience 保存 `URL + optional point target` 意图，由具体展示环境解析 scale 后再构造 Core Request：
+
+- 内部先将 URL 意图解析为 `.none`、`.deferred`、`.resolved(ImageRequest)` 或 `.failed(ImageRequestError)`；只有 `.resolved` 产生 `PresentationLoadIdentity` 并进入 Pipeline，未校验的 `CGSize` / `CGFloat` 不直接成为 Load Identity；
+- `.none` 执行 reset；`.deferred` 保留 URL/target 意图，但会取消旧 Load、停止 Player 并清空旧图，在有效 environment scale 出现前不创建 Load Token 或调用 Pipeline；
+- UIKit 从 Host View 所在 window 的 Trait Environment 读取 `displayScale`；detached URL intent 延迟 Load，进入具体 window 时重新解析，之后 trait scale 变化会形成新的 resolved Request；单纯 detach 只暂停播放并保留已展示图片；
+- SwiftUI initializer 只保存 URL/target 意图，View body 取得 `EnvironmentValues.displayScale` 后才形成 resolved Request，不在 Environment 注入前提前猜测；
+- target 非法或 `target × displayScale` 溢出时进入 `.failed`：先取消旧 Load、停止 Player 并清空旧图，再保留内部 `ImageRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
+- 相同的确定性 geometry 错误不自动循环重试；URL、target 或有效 environment scale 变化时重新执行纯解析，解析成功后才启动 Load；
+- scale 变化会改变 `request.outputGeometry` 与 Presentation Load Identity，因此重新加载正确像素结果；
+- 显式 `ImageRequest` overload 将调用方给定的 geometry 视为已解析事实，不随 UI scale 变化重写；
+- 不读取全局 main screen、focus screen、thread-local current trait，也不在 Pipeline 中安装动态 scale provider。
+
+## 加载生命周期
+
+UIKit 与 SwiftUI 各自维护加载状态，但遵守相同合同：
+
+```text
+new request
+→ replace Load Token
+→ cancel old Task
+→ stop old Player silently
+→ start pipeline.image(for:)
+→ completion checks Task cancellation + exact Token
+→ only current result may update UI
+```
+
+- 两端使用相同的 `PresentationLoadIdentity = ObjectIdentifier(pipeline) + request.url + request.outputGeometry`；它只决定某个展示目标是否需要重新 Load，不是 Network Work Identity 或 Cache Key；
+- Loader 分开保存 requested Identity 与 execution state；相同 Identity 只在当前仍为 loading 或已成功交付时幂等，已 canceled/failed 的 execution 再次进入则创建新 Token 并重启；
+- Task cancellation 用于释放资源；Token 相等才是结果仍有权更新该展示目标的证明；
+- Token 使用私有引用身份，不使用可溢出的计数器，也不成为 Work Identity；
+- UIKit 在 resolved Request 改变，或 canceled/failed 的相同 Request 再次设置时创建新 Token；`nil` 代表 reset；
+- SwiftUI 使用 resolved Identity 控制 `.task(id:)`，Loader 内仍保留 Token 作为最终迟到结果门禁；disappear 取消了未完成的 execution 后，reappear 的同 Identity task 必须重启；
+- 新 execution 启动前先静默停止旧 Player 并清空展示状态：UIKit 调用 Renderer `reset()`；SwiftUI 清空 Loader 的 Container，使旧 content、Presentation Model 与 Player 退出层级；首个 checkpoint 没有 placeholder，因此加载中不保留旧资源图片；
+- Load 失败保持当前 request 的空展示状态并记录 failed execution，不恢复旧图、不把错误伪装成 poster；再次显式设置/执行同一 Request 即是重试，首版不另增 reload API；
+- UIKit 可通过再次 `setImage` 重试失败的同一 Request；SwiftUI 在同一 task scope 重新 appear 时重试已失败/取消的 execution，持续可见时的显式刷新由请求先变为 `nil` 再恢复完成；
+- `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task、失效 Token 并停止该 execution 的 Player，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
+- `reset()` / `setImage(nil)` 取消 execution、停止并释放 Player，清除 requested Identity、错误与当前图片；
+- Pipeline 在 Host 生命周期内不变；Provider 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
+- 新结果展示前已停止旧 Player；结果回调仍需检查 exact Token，避免旧 Player 或旧 Load 覆盖当前状态；
+- 单个 UI Consumer 取消只取消自己的 Pipeline Subscription，Pipeline 仍按 WorkPool 合同保护其他 Consumer；
+- Presentation 不把请求失败伪装成 poster，也不在失败后自行 Retry。
+
+Placeholder、Failure Content、Transition、Progress 和 completion callback 不进入首个 checkpoint；它们在基础终值和替换语义验证后再设计。
+
+## 默认展示与动画接管
+
+所有 Renderer 收到结果后先展示 `container.image`：
+
+```text
+ImageContainer
+├── .poster
+│   └── display image; no Player or Session
+└── .animated(source)
+    ├── display image immediately
+    └── animated Renderer creates Player + Session
+```
+
+- 默认静态 Renderer 永远只使用 `container.image`；即使结果是 animated，也稳定停留在该图片；
+- 动画 Renderer 不识别 GIF/WebP/APNG，只 switch `ImageAnimation`；
+- 未安装动画 Renderer 不构成 Load 失败；
+- 动画 Renderer 在创建 Player 前就必须完成即时图片展示；
+- 替换、reset 和销毁时先 `stop()` Player，再释放 Session 与平台时钟。
+
+## ImageAnimationPlayer
+
+`ImageAnimationPlayer` 是 `@MainActor` 的 internal concrete class。它不加锁、不实现公共协议，也不持有 `CADisplayLink`、`TimelineView` 或系统 Accessibility 状态。
+
+Player 拥有：
+
+- 一个独立 `ImageAnimationSession`；
+- Source 的 immutable frame durations 与 repetition；
+- 当前展示图片、最新 Timeline 目标帧和累计 active elapsed；
+- 一个 demanded-frame Task 与私有 Frame Token；
+- 至多一个按 byte limit 接纳的未来预取帧；
+- 调用方播放意图、目标 active 状态与 ready/preparing/playing/paused/finished/failed phase。
+
+`requiresTicks` 是派生事实：
+
+```text
+phase == playing && isActive && isPlayRequested
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Ready
+    Ready --> PreparingFrame0: active + play requested
+    PreparingFrame0 --> Playing: frame 0 delivered
+    PreparingFrame0 --> Ready: inactive or pause
+    PreparingFrame0 --> Failed: demanded frame 0 fails
+    Playing --> Paused: inactive or pause
+    Paused --> Playing: active + play requested
+    Playing --> Finished: finite endpoint committed
+    Playing --> Failed: demanded frame decode fails
+    Finished --> Ready: playsAnimation false → true
+    Failed --> Ready: playsAnimation false → true
+    Ready --> [*]: stop
+    PreparingFrame0 --> [*]: stop
+    Paused --> [*]: stop
+    Playing --> [*]: stop
+    Finished --> [*]: stop
+    Failed --> [*]: stop
+```
+
+### 时钟与 Timeline
+
+- 生产实现使用单调时间，不使用 `Date` 计算播放进度；
+- 初次进入 `Ready` 时展示 `container.image`；finished/failed 后重播进入
+  `Ready` 或等待于 `PreparingFrame0` 时保留当前展示图片；尚无成功动画帧时，
+  当前展示图片即 `container.image`。新的真实 frame 0 成功交付后才替换它；
+  `PreparingFrame0` 期间不开时钟；
+- frame 0 成功且 Task、Token、active 与播放意图仍有效时，先发布 frame 0，再把 elapsed 置零并进入 `Playing`；
+- inactive/pause 时间不进入 elapsed，恢复后从暂停位置继续；
+- tick 使用绝对 elapsed 映射目标帧，掉帧时直接追到当前目标，不补播已经过期的帧；
+- `.finite(additionalRepeatCount: 0)` 表示只播放一遍；自然结束后停在最后成功展示的帧；
+- finite 结束采用两阶段提交：Timeline 到达终点时，若当前成功展示的 index 已是最后一帧，则直接进入 `finished`；否则保持非终态并把最后一帧设为最终 demand，只有它成功发布后才进入 `finished`；进入 `finished` 时停止 ticks，并取消、失效其他 demanded/prefetch work；
+- finite 终止通过当前 cycle index 与 `additionalRepeatCount` 比较，不计算 `(additionalRepeatCount + 1) * iterationDuration`，避免 `.finite(.max)` 溢出；
+- finished/failed 后，`playsAnimation` 从 `false` 再切回 `true` 时从头开始；
+  inactive 时先停在 `Ready` 并保留当前展示图片，active 后才请求真实
+  frame 0；持续保持 `true` 不会自行循环重启；
+- Player 从构造到 stop 只绑定一个 Container/Source，不支持重绑；新 Container 由 Host 停止旧 Player 后创建新 Player；
+- 测试通过 internal clock seam 精确推进时间，该 seam 不成为公共插件。
+
+### 帧请求与取消
+
+- 第一次播放与重播必须真实请求 frame 0，不能把 `container.image` 冒充为 frame 0；Preparing 期间 pause/inactive 会取消并失效本次请求，恢复时重新请求；
+- 当前 index 已经展示或正在请求时不重复创建 Task；
+- 任何时刻至多只有一个 demanded Task in flight；tick 只更新最新目标 index，不因 Timeline 在解码期间继续前进而取消或替换该 Task/Token；
+- demanded 帧完成后，只要 Task、Token、active 与播放意图仍有效，就接纳并发布该帧，即使 Timeline 已经指向更后的帧；随后立即重新计算最新目标并发起下一个 demand，以保证慢解码仍持续取得可见进展；
+- pause、inactive、restart 和 stop 会取消 demanded Task 并替换 Frame Token；普通目标 index 变化不替换 Token；
+- Session 的同步 ImageIO 工作可能无法立即响应取消，因此 Task cancellation 只是资源提示；返回时必须同时检查 Task 与 Token；
+- 只有被 pause、inactive、restart 或 stop 失效了生命周期 Token 的迟到帧不能更新当前图片；仅因 Timeline 目标已经前进而落后的当前 demand 仍是有效进度；
+- Player teardown 同步失效 Token 和 callback，不在 deinit 中启动无结构清理 Task。
+
+### Frame Buffer
+
+首版不引入 Frame Cache protocol、LRU 或跨 Consumer 合并：
+
+- 当前展示帧由 Player/UI 持有；
+- 只允许预取时间线上的一个未来帧；
+- 预取受初始化完成的 byte limit 约束，`0` 关闭预取；
+- byte cost 未知或单帧超过预算时不启动预取；demanded decode 不受预取预算限制；
+- demanded frame 在逻辑上优先：若已完成的 buffered prefetch index 与最新 demand 相同，直接按 demanded frame 发布；若同 index 的 prefetch 仍 in flight，则把同一 Task 提升为 demanded，不取消、不失效也不创建第二次 Session 调用，其成功结果按 demanded frame 发布，失败按 demanded failure 处理。这里的提升只改变完成语义，不承诺修改 Swift Task priority。只有 index 不匹配时才取消并失效旧预取，且不再排新预取；已经进入同一 serial Session 同步 ImageIO 的不匹配工作无法抢占，Demand 可能等待它返回；
+- Timeline 已无后继帧时，取消并失效未 promoted 的 speculative Task，同时丢弃未消费的 buffered frame；已 promoted 的 Task 已经是 demand，仍按慢帧进展合同完成；
+- 已有 demanded Task in flight 时，tick 只记录最新目标，不再同时提升 prefetch 或创建第二个 demand；当前 demand 完成后重新计算目标，再使用匹配的 buffered/in-flight prefetch；
+- inactive 与 stop 时丢弃预取，保留当前展示图片；
+- Buffer 状态直接由 MainActor Player 持有，不再增加一个 Actor。
+
+后续只有在真实 benchmark 显示单帧预取不足时，才重新讨论多帧 byte-budget、frame preparation policy 或专用缓存算法。
+
+### 播放失败
+
+Demanded frame 解码失败时：
+
+- 当前 Consumer 的 Player 进入 failed terminal；
+- 停止 ticks，取消 demanded/prefetch Task；
+- 保留当前展示图片；尚无成功动画帧时，当前展示图片即 `container.image`；
+- 不删除 Data Cache，不隐式回源，不改写已经完成的 Pipeline Load；
+- 首版不增加统一 Event 或公开 playback error stream；未来 Profiler 可以观察该事实。
+
+Prefetch 的失败、取消和过期结果只会被丢弃，不改变 Player terminal reason，也不影响当前展示图片。
+
+## 平台适配
+
+### UIKit
+
+- `NetworkImageBinding` 在 MainActor 持有 Load Token、Task 与 Renderer；
+- `NetworkImageView` 安装 Renderer 的稳定 `contentView`，一个 Renderer 实例不能被多个 Host 共享；
+- Animated Renderer 拥有 `UIImageView`、Player 和 `CADisplayLink`；
+- DisplayLink 只在 `player.requiresTicks` 时存在，并加入 main run loop common mode；
+- `didMoveToWindow` 在进入具体 window 时重新解析 URL 意图的 display scale，并与 `UIWindowScene.activationState` 共同决定 active；detach 只暂停并保留已展示图片，不声称精确判断 ScrollView 裁切后的屏幕可见性；
+- static/animated 替换时先 stop 旧 Player，再设置新图片；
+- UIKit 首版覆盖 iOS、tvOS 和 visionOS，不增加 WatchKit 或专用 AppKit View。
+
+### SwiftUI
+
+- `NetworkImageLoader` 是 MainActor Observable state，持有 Load Token 与当前 Container；
+- `.task(id:)` 管理请求开始和结构化取消，Loader Token 拒绝迟到终值；
+- Animated Renderer 返回带 `@StateObject` Presentation Model 的内容 View；Model 独占 Player；
+- Animated Renderer 用即时图片引用、Source instance identity 与预取预算组成本地 View identity，因此即使脱离 `NetworkImage` 单独使用，替换 Source 也会销毁旧 Model/Player；
+- `TimelineView(.animation(..., paused: !requiresTicks))` 只负责 tick 驱动；
+- `onAppear`、`onDisappear` 与 `scenePhase` 转换为 Player active；
+- presentation identity 改变时销毁旧 Model/Player，不能让旧帧写入新内容；
+- 同一实现覆盖 SwiftUI 可用的 iOS、macOS、tvOS、watchOS 和 visionOS。
+
+### Reduce Motion 与播放政策
+
+Player 不读取 `UIAccessibility.isReduceMotionEnabled` 或 SwiftUI `accessibilityReduceMotion`。
+
+Reduce Motion 是业务可以使用的环境信号，不是 Iris 对所有动画图片强制执行的政策：动画可能是装饰，也可能是内容本身。Animated Renderer 默认请求播放；应用可以把 Reduce Motion 映射为 `playsAnimation = false`、改用静态 Renderer，或明确忽略。Iris 不在 Player 内推断其中任何一种。
+
+## 文件结构
+
+```text
+Sources/Iris/Presentation/
+├── PresentationLoadIdentity.swift
+├── Animation/
+│   ├── ImageAnimationTimeline.swift
+│   └── ImageAnimationPlayer.swift
+├── UIKit/
+│   ├── ImageViewRendering.swift
+│   ├── NetworkImageBinding.swift
+│   ├── NetworkImageView.swift
+│   └── AnimatedImageViewRenderer.swift
+└── SwiftUI/
+    ├── NetworkImageRendering.swift
+    ├── NetworkImageLoader.swift
+    ├── NetworkImage.swift
+    └── AnimatedNetworkImageRenderer.swift
+```
+
+静态 Renderer 与小型私有辅助类型放在对应 Rendering/Player 文件中；没有独立 Domain、Target、Registry 或 Namespace 文件夹。
+
+## 实现组成
+
+1. frame durations 位于 Source，Frame 不再承载时间线，GIF metadata 在 Source 构造前完成准入与快照；
+2. Timeline、MainActor Player、Token 与单帧 Buffer 构成平台无关的播放内核；
+3. UIKit 由 Renderer、Binding 与 `NetworkImageView` 承接 window/scene 生命周期与 DisplayLink；
+4. SwiftUI 由 Loader、Renderer 与 `NetworkImage` 承接 task identity、scene 生命周期与 Player 重建；
+5. macOS 单元测试与全平台编译门禁共同验证公共边界。
+
+## 验证
+
+Core/Player：
+
+- Source 拒绝少于两帧、非正 duration、非空且非正的 cost 和不可表达的总时长；Any Source 对每个有效 index 只读取一次 cost 并稳定返回 snapshot；默认 GIF 对已知 canvas/target 返回归一化 `width × height × 4` 的非空 cost，无法表达时返回 `nil`；默认 Decoder/Source 额外拒绝超过配置的帧数，metadata 扫描可取消且不在超限前分配全帧数组；
+- Timeline 的帧边界、finite/infinite repetition 与大跨度掉帧追赶；
+- `.finite(.max)` 不发生时长乘法溢出；终点到达时若当前展示 index 已是最后一帧，则不重复请求并直接进入 `finished`，否则最终 demanded frame 成功发布前不进入 `finished`；
+- `container.image` 与 frame 0 不同时，Player 真实请求并展示 frame 0；
+- frame 0 尚未交付时不启动 ticks，成功交付后 elapsed 才从零开始；
+- pause/inactive 时间不进入 elapsed，恢复后从暂停位置继续；
+- pause、替换、stop 后的迟到帧不能更新图片；
+- restart 后的新 demand 完成时，旧 Frame Token 的迟到结果不能覆盖；
+- 帧时长短于解码耗时时仍只保留一个 in-flight demand，每次有效完成都可见交付并继续追赶最新目标，不会永久停在 `container.image` 或 frame 0；
+- 自然结束停止 ticks，`playsAnimation` 从 `false` 再切回 `true` 时从头重播；
+  inactive 重播先停在 `Ready` 并保留当前展示图片；尚无成功动画帧时，
+  当前展示图片即 `container.image`。active 后进入 `PreparingFrame0`，直到真实
+  frame 0 交付才替换当前展示；
+- demanded frame 失败停止当前 Player 并保留当前展示图片，prefetch 失败不终止播放；
+- 两个 Player 从同一 Source 创建两个 Session，进度互不影响；
+- 单帧预取命中、关闭、超预算、未知 cost、失效和清理；in-flight prefetch 命中最新 demand 时提升为 demanded，同一 index 只调用一次 Session 并按 demanded 语义完成。
+
+UIKit/SwiftUI：
+
+- 同一入口和 animated Renderer 均可展示 static/animated Container；
+- 默认 Renderer 对 animated 只显示 `container.image`，不创建 Session；
+- 相同 Presentation Load Identity 在 loading/loaded 时不重启，取消或失败后再次执行则替换 Token 并重启；
+- URL convenience 从具体 UIKit/SwiftUI 环境解析 scale；UIKit 在 scale 无效时延迟而非发起 `@1x` Load，attach 或 scale 变化后重载；非法 target 或 geometry 溢出进入内部 failed resolution，清空旧展示、不调用 Pipeline 且不自动自旋重试，输入或有效 scale 变化后可重新解析；显式 ImageRequest 不被环境改写；
+- URL 意图在 environment scale 无效时进入 deferred，会清空旧展示且不调用 Pipeline，attach 或 scale 有效后才开始 Load；
+- 请求替换立即清空旧图，cancel 保留最后已显示图，reset 清除图片与 Identity，失败不恢复旧图；
+- `playsAnimation` 更新只改变当前 Renderer/Player，不重新调用 Pipeline；
+- 新 Load Token 阻止旧 Pipeline 终值更新 UI；
+- animated → static 替换时，旧的即时展示图片或迟到帧不能覆盖新静态图；
+- UIKit window/scene 与 SwiftUI appear/scenePhase 正确暂停和恢复；
+- 平台时钟只在 `requiresTicks` 时运行并在 reset/销毁后释放；
+- Reduce Motion 环境变化不会在 Player 内隐式改变播放，业务显式映射时才改变。
+
+验证门禁：
+
+- macOS `swift test` 覆盖 Timeline、Player、Source 与 SwiftUI model；
+- iOS Simulator 测试覆盖 UIKit Binding/Renderer/View 生命周期；
+- iOS、macOS、tvOS、watchOS、visionOS 与 Mac Catalyst 编译；
+- `git diff --check`。
+
+## 非目标
+
+- `AnimatedNetworkImage`、`GIFImageView` 等格式专用网络入口；
+- Player protocol、全局 Player/DisplayLink、共享播放进度或跨 Consumer Frame WorkPool；
+- Core 强制执行 Reduce Motion；
+- 全帧预解、公开 Frame Cache strategy 或通用播放 Event；
+- 视频、渐进式动画数据 Provider、同步播放组或 seek API；
+- placeholder、transition、progress、retry 与自动 View 尺寸测量；
+- UIImage/NSImage subclass、associated-object 动画语义或全局 Coder Registry；
+- 首个 checkpoint 拆 SwiftPM target。

@@ -2,7 +2,7 @@
 
 > 状态：ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 尚待迁移。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Work Pool 实施方案](WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation 实施方案](Presentation.md) · [Work Pool 实施方案](WorkPool.md)
 
 ## 边界
 
@@ -129,4 +129,4 @@ ImageContainer
 - APNG、WebP、HEICS 动画 Source；
 - 定义 Processor identity 与最终图片身份的具体表达。
 
-首版仍不做 Retry、Processor、渐进式公开 API、视频、播放 UI 或通用 Event 流。
+Decoding 不负责播放 UI；播放器、时钟与平台生命周期由 Presentation checkpoint 实现。Decoding 首版仍不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。

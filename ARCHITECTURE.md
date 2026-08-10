@@ -247,7 +247,7 @@ ImageContainer
 - 播放器不认识 GIF、WebP、APNG 或具体 Decoder；
 - 两者共同依赖 Core 中的 Container 契约，但彼此不形成依赖。
 
-Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。逻辑职责已经确定，是否拆成独立 Swift Package target 仍留到实施阶段决定。
+Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。首个 Presentation checkpoint 继续放在单一 `Iris` target 中，只按物理目录隔离；等公共边界稳定且独立发布或依赖收益成立后，再讨论拆 target。
 
 ### ImageProcessor
 
@@ -355,6 +355,8 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 - 如果圆角或裁切被烘焙进像素，则由 ImageProcessor 表达，并形成不同缓存结果；是否提供内置实现留待后续版本决定。
 - 展示层不拥有一个可随时修改全局配置的 Pipeline；它接收已经配置完成的依赖。
 
+具体的 Source 时间线调整、Player、平台生命周期、Renderer 和验证边界见 [Presentation 实施方案](Documentation/Implementation/Presentation.md)。
+
 ## 当前明确不做
 
 - 视频加载与播放；
@@ -385,8 +387,8 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 - Task Pool 的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
 - Processor 作用于动态图片时的语义、缓存身份与不支持策略；
-- 播放扩展的模块归属、生命周期和公共 API；
-- SwiftUI/UIKit 公共 API 的具体形状；
+- Presentation 是否在边界稳定后拆成独立 SwiftPM target；
+- placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等首个 Presentation checkpoint 之外的外观 API；
 - SVG Decoder 的迁移与多平台依赖门禁、首版是否还内置其他 Decoder，以及内置哪些 Processor 与缓存实现。
 
 这些问题仍是 Proposal 或 Unknown，不应在进入实施前被默认当作已经确认的 Requirement。

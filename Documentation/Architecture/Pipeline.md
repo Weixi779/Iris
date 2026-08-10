@@ -1,6 +1,8 @@
 # Image Pipeline 技术架构
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+> 状态：Pipeline 与 `ImageRequest(url:)` 原图 `@1x` convenience 已落地。
+
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
 ## 公共入口
 
@@ -41,7 +43,7 @@ public final class ImagePipeline: Sendable {
 - 非法 target、scale 与像素溢出在 Request 构造时拒绝；
 - Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
-SwiftUI/UIKit 适配层负责从当前 Environment/Trait 取得 displayScale。Core 不读取全局屏幕倍率，也不提供 `.automatic`。
+SwiftUI/UIKit URL convenience 保存 URL 与 point target 意图，并在具体展示环境可用时从当前 Environment/Trait 取得 displayScale，再构造显式 Request。Environment/Trait 的 scale 改变会产生新的 output geometry 与 Presentation Load identity。Core 不读取全局屏幕倍率，也不提供 `.automatic`；UI 路径不会借用 `ImageRequest(url:)` 的 `@1x` fallback。
 
 ## 所有权
 
@@ -141,6 +143,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
 - URL-only Core convenience 保持原始像素并生成 `@1x` PlatformImage；
 - target nil 时 Poster 与动画帧的显式 displayScale；
+- UI 环境 scale 改变时重新解析 Request，并以新的 output geometry 发起 Load；
 - ordered fallback、claimed failure 和 unsupported format；
 - Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
 - WorkPool、Store 合同、默认 Provider 与 ImageIO 原有单元测试。
