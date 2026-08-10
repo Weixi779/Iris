@@ -137,7 +137,7 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
         makeSessionClosure()
     }
 
-    var instanceIdentity: ObjectIdentifier {
+    package var instanceIdentity: ObjectIdentifier {
         ObjectIdentifier(identityToken)
     }
 }

@@ -1,12 +1,13 @@
 //
 //  NetworkImage.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import CoreGraphics
 import Foundation
+import Iris
 import SwiftUI
 
 /// A SwiftUI image backed by a configured ``ImagePipeline``.

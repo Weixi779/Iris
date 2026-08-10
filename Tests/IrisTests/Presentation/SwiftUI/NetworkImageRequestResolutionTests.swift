@@ -7,7 +7,8 @@
 
 import CoreGraphics
 import Foundation
-@testable import Iris
+import Iris
+@testable import IrisPresentation
 import Testing
 
 @Suite("SwiftUI network image request resolution")

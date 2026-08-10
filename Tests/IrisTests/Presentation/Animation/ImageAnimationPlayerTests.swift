@@ -5,7 +5,8 @@
 //  Created by weixi on 2026/8/10.
 //
 
-@testable import Iris
+import Iris
+@testable import IrisPresentation
 import Testing
 
 @Suite("Image animation player", .timeLimit(.minutes(1)))

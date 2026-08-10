@@ -1,11 +1,12 @@
 //
 //  AnimatedImageViewRenderer.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 #if canImport(UIKit) && !os(watchOS)
+import Iris
 import UIKit
 
 /// Presents poster images and optionally plays animated image containers.

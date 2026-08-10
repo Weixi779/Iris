@@ -1,11 +1,12 @@
 //
 //  ImageViewRendering.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 #if canImport(UIKit) && !os(watchOS)
+import Iris
 import UIKit
 
 /// Presents decoded image containers inside a stable UIKit view.

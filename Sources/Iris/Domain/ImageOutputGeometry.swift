@@ -9,15 +9,15 @@ import CoreGraphics
 
 /// Validated, process-local output semantics shared by Pipeline identity and
 /// decoding implementations.
-struct ImageOutputGeometry: Hashable, Sendable {
+package struct ImageOutputGeometry: Hashable, Sendable {
     static let originalAt1x = Self(
         validatedTarget: nil,
         displayScale: 1,
         pixelTarget: nil
     )
 
-    let target: CGSize?
-    let displayScale: CGFloat
+    package let target: CGSize?
+    package let displayScale: CGFloat
     let pixelTarget: ResolvedPixelTarget?
 
     init(

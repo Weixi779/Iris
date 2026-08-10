@@ -1,12 +1,13 @@
 //
 //  NetworkImageLoader.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import Combine
 import Foundation
+import Iris
 
 @MainActor
 final class NetworkImageLoader: ObservableObject {

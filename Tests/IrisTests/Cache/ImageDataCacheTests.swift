@@ -7,6 +7,7 @@
 
 import Foundation
 @testable import Iris
+import IrisCache
 import Testing
 
 @Suite("Image data cache")

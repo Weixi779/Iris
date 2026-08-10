@@ -7,6 +7,7 @@
 
 import Foundation
 @testable import Iris
+import IrisCache
 
 final class TestImageStore<Key: Hashable & Sendable>:
     ImageStoring,

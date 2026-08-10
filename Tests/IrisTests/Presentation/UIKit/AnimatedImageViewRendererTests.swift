@@ -6,7 +6,8 @@
 //
 
 #if canImport(UIKit) && !os(watchOS)
-@testable import Iris
+import Iris
+@testable import IrisPresentation
 import Testing
 import UIKit
 

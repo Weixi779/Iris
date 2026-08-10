@@ -8,6 +8,7 @@
 import CoreGraphics
 import Foundation
 @testable import Iris
+@testable import IrisCache
 import Testing
 
 #if canImport(UIKit)

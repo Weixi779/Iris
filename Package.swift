@@ -22,12 +22,28 @@ let package = Package(
             name: "Iris",
             targets: ["Iris"]
         ),
+        .library(
+            name: "IrisCache",
+            targets: ["IrisCache"]
+        ),
+        .library(
+            name: "IrisPresentation",
+            targets: ["IrisPresentation"]
+        ),
     ],
     targets: [
         .target(name: "Iris"),
+        .target(
+            name: "IrisCache",
+            dependencies: ["Iris"]
+        ),
+        .target(
+            name: "IrisPresentation",
+            dependencies: ["Iris"]
+        ),
         .testTarget(
             name: "IrisTests",
-            dependencies: ["Iris"]
+            dependencies: ["Iris", "IrisCache", "IrisPresentation"]
         ),
     ],
     swiftLanguageModes: [.v6]

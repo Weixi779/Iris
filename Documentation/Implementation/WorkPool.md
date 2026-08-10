@@ -29,7 +29,7 @@ Decoding
 └── WorkPool<DecodeWorkIdentity, ImageContainer>
 ```
 
-四个实例共享实现，但不共享状态、Key、Output 或领域规则。Work Pool 位于单一 `Iris` target 的 `Sources/Iris/WorkPool/` 目录中，不建立独立 target。
+四个实例共享实现，但不共享状态、Key、Output 或领域规则。Work Pool 位于无 UI 的 `Iris` target，保持 internal，不建立独立 target；`IrisCache` 与 `IrisPresentation` 都不能直接操作 Pool。
 
 ## 明确不负责
 

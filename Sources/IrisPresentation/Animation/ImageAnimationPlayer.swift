@@ -1,11 +1,12 @@
 //
 //  ImageAnimationPlayer.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import Foundation
+import Iris
 
 @MainActor
 final class ImageAnimationPlayer {

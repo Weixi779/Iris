@@ -13,6 +13,22 @@ Iris 希望成为一个面向 Swift 6.2 及以后版本的现代网络图片库�
 - 支持 SwiftUI，并提供必要的 UIKit 能力。
 - 明确不支持视频。
 
+## Target 边界
+
+Iris 按运行职责拆成三个 SwiftPM target；这不是源码目录的机械映射：
+
+```mermaid
+flowchart BT
+    Cache["IrisCache"] --> Core["Iris"]
+    Presentation["IrisPresentation"] --> Core
+```
+
+- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、Container、Platform Image 与输出几何集中在 `Sources/Iris/Domain/`；Network、Decoding、Pipeline 与 WorkPool 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
+- `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并承载后续默认 Memory/Disk Store、稳定物理 Key 和淘汰策略。
+- `IrisPresentation` 依赖 `Iris`：拥有 Player、Timeline、UIKit 与 SwiftUI 展示生命周期。
+
+两个扩展 target 互不依赖。应用或上层组合入口先用 `IrisCache` 构造 Cache facade 并注入 `ImagePipeline`，再把配置完成的 Pipeline 交给 `IrisPresentation`。当前不建立只装类型的 `IrisDomain` target；图片领域语言直接属于 `Iris`。
+
 ## 总体流程
 
 当前对加载主流程的理解是：
@@ -49,8 +65,8 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 
 - 一级图片缓存与二级数据缓存具有不同的成本、并发模型与生命周期，不要求用一套对称接口强行统一。
 - 对外边界首先保证可替换和可观测，具体实现不应绑死 Pipeline。
-- `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期、I/O 与细粒度观测，但不认识 `ImageRequest`。
-- `ImageCache` 与 `ImageDataCache` 是配置完成的、request-facing `final class` endpoint。它们把 `CacheKeyProviding`、Store 与 Iris 的 Key/Identity 规则绑定为同一 scope，再作为实例注入 Pipeline。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
+- `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期、I/O 与细粒度观测，但不认识 `ImageRequest`。
+- `Iris` 中的 `ImageCache` 与 `ImageDataCache` 是 request-facing `final class` facade。`IrisCache` 提供 Key Provider、Store 合同与 configured endpoint construction，通过 `Iris` 的 package-only port 将实现绑定为一个 scope；Pipeline 只持有配置完成的 facade。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol。
 - 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
 - 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
 - 两类 Cache endpoint 的 Resource Key namespace 都只隔离 keyed access；共享同一 configured Store 同时表示共享 `removeAll` 的 bulk-clear domain。需要独立清空时必须使用不同 Store，或由具体 Store 自己拥有 namespace/物理目录及其清理范围。
@@ -68,7 +84,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 每个公开 Load 只生成一次 Cache Key/access snapshot；同一份 snapshot 贯穿 fast lookup、Work 内重查、回写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
 - 存储观测至少应能回答命中、未命中、写入、淘汰、拒绝和 IO 成本；最终事件模型尚未确定。
 
-Latte 可以继续独立发展。Iris Core 当前不计划强制依赖 Latte；未来可以通过适配层或独立集成模块接入，而不让两个项目相互锁死。
+Latte 可以继续独立发展。`Iris` 当前不计划强制依赖 Latte；未来可以通过 `IrisCache` 中的适配层或独立集成模块接入，而不让两个项目相互锁死。
 
 具体的 Store/endpoint 合同、四个 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
 
@@ -247,7 +263,7 @@ ImageContainer
 - 播放器不认识 GIF、WebP、APNG 或具体 Decoder；
 - 两者共同依赖 Core 中的 Container 契约，但彼此不形成依赖。
 
-Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。首个 Presentation checkpoint 继续放在单一 `Iris` target 中，只按物理目录隔离；等公共边界稳定且独立发布或依赖收益成立后，再讨论拆 target。
+Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。Container 与动画 Source/Session 合同属于 `Iris`；Player、平台生命周期与 Renderer 属于单向依赖 Core 的 `IrisPresentation`。
 
 ### ImageProcessor
 
@@ -345,6 +361,7 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 
 ## 展示层
 
+- 展示实现位于 `IrisPresentation`，它只依赖 `Iris`，不依赖 `IrisCache`；缓存实现通过已经配置完成的 `ImagePipeline` 间接参与加载。
 - SwiftUI 和 UIKit 共享 ImageRequest、加载结果和 Consumer 生命周期语义。
 - 默认展示只渲染 `container.image`；即使 Container 是 `animated`，没有播放扩展介入时也应稳定地停留在这张 Platform Image。
 - 动画播放作为可选扩展接入。SwiftUI 可以使用 TimelineView；UIKit 可以使用 CADisplayLink。
@@ -381,13 +398,12 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 
 ## 仍待后续讨论
 
-- Iris 内建的 Memory/File Store、稳定物理 Key 编码、具体淘汰算法与完整观测事件；
+- `IrisCache` 的默认 Memory/Disk Store、稳定物理 Key 编码、具体淘汰算法与完整观测事件；
 - Processor 结果语义进入最终 Image Cache Key 的具体编码；不同 Pipeline 只有在结果语义及 Provider / 账号 / 资源 scope 都兼容时才可共享同一 endpoint/keyspace；
 - Process 等尚未实施的下游工作合并 Key、阶段边界和 Consumer 状态机；
 - Task Pool 的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
 - Processor 作用于动态图片时的语义、缓存身份与不支持策略；
-- Presentation 是否在边界稳定后拆成独立 SwiftPM target；
 - placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等首个 Presentation checkpoint 之外的外观 API；
 - SVG Decoder 的迁移与多平台依赖门禁、首版是否还内置其他 Decoder，以及内置哪些 Processor 与缓存实现。
 

@@ -8,6 +8,7 @@
 import CoreGraphics
 import Foundation
 @testable import Iris
+import IrisCache
 import Testing
 
 @Suite("Image pipeline caching", .timeLimit(.minutes(1)))

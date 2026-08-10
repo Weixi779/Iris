@@ -1,12 +1,18 @@
 # Caching 技术架构
 
-> 状态：首个 Cache-first Pipeline checkpoint 已完成。本文记录已落地的存储边界、Identity 与运行语义，不规定具体淘汰算法。
+> 状态：Cache-first Pipeline 与 Cache target 边界已落地。本文记录存储合同、Identity 与运行语义；默认 Store 和具体淘汰算法另行实现。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Network 技术架构](Network.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
+## Target 与所有权
+
+`Iris` 拥有 Pipeline 可直接消费的 `ImageCache` / `ImageDataCache` facade、package-only endpoint port/access identity，以及静态图片准入。`IrisCache` 单向依赖 `Iris`，拥有 `CacheKeyProviding`、`ImageStoring`、`ImageDataStoring`、`ImageCacheKey`、URL Key Provider 与 configured endpoint construction；默认 Memory/Disk Store、稳定物理 Key 和淘汰策略也归 `IrisCache`。
+
+`IrisPresentation` 不依赖 `IrisCache`。组合者用 `IrisCache` 的构造 API 得到 facade，把它们注入 `ImagePipeline`，展示层只接收配置完成的 Pipeline。
+
 ## 存储与 Cache endpoint
 
-Iris 按 Pipeline 中的 Value 语义区分两类存储，不按物理介质区分：
+`IrisCache` 按 Pipeline 中的 Value 语义区分两类 Store，不按物理介质区分：
 
 | 边界 | Value | 调用模型 |
 |---|---|---|
@@ -35,7 +41,7 @@ public protocol ImageDataStoring<Key>: Sendable {
 
 Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量、I/O 与细粒度观测，但不认识 `ImageRequest` 或 output geometry。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
 
-`ImageCache` 与 `ImageDataCache` 是配置完成的、request-facing `final class` endpoint。它们把 `CacheKeyProviding`、Store 与 Iris 的 Key/Identity 规则绑定为一个 scope，可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 endpoint 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
+`ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。把同一 endpoint 交给多个 Pipeline，就是组合者对上述兼容性的追认；仅创建不同 endpoint 只隔离进程内 Work Identity，不能隔离共享 Store 中的相同物理 Key。
 
@@ -89,7 +95,7 @@ flowchart LR
     NetworkLoadPool --> DataEndpoint
 ```
 
-Pipeline 强持有可选 Cache endpoint，但不拥有它们的全局生命周期，也不清空、shutdown 或热改外部 Store。文件、SQLite、远端、多级查询、promotion 和 write fan-out 都可以由一个组合 Store 自行完成；Pipeline 只看见一个 Image endpoint 和一个 Data endpoint。
+Pipeline 强持有可选 Cache facade，但不拥有它们的全局生命周期，也不清空、shutdown 或热改外部 Store。文件、SQLite、远端、多级查询、promotion 和 write fan-out 都可以由一个组合 Store 自行完成；Pipeline 只看见一个 Image facade 和一个 Data facade，不依赖 `IrisCache` 的 Key/Store 类型。
 
 ## Key 与 Identity
 
@@ -201,12 +207,12 @@ Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示�
 
 ## 非目标
 
-- Iris 内建 LRU、SIEVE、S3-FIFO、File/SQLite Store 或多层 Store；
-- Iris Core 强制依赖 Latte；
+- 在 `Iris` Core target 内建 LRU、SIEVE、S3-FIFO、File/SQLite Store 或多层 Store；这些默认实现与策略属于 `IrisCache`；
+- `Iris` 强制依赖 Latte；
 - 高层 `ImageCache` protocol 或可热改 Cache Config；
 - 独立 Data Read/Write WorkPool、Cache Stage 或带 `level` 的 Store 数组；
 - best-effort/write-behind、stale refresh、corrupt-entry 自动修复或隐式回源；
 - compatible-size hit、跨 Pipeline Cache I/O 合并或 Processor 的最终缓存语义；
 - 公共 Profiler/Event 模型与指标持久化。
 
-只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。
+只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；默认 Memory/Disk Store 直接在 `IrisCache` 中实现。只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。

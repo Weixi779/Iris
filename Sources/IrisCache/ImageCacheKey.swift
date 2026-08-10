@@ -1,11 +1,12 @@
 //
 //  ImageCacheKey.swift
-//  Iris
+//  IrisCache
 //
-//  Created by weixi on 2026/8/9.
+//  Created by weixi on 2026/8/10.
 //
 
 import CoreGraphics
+import Iris
 
 /// The complete key of a final platform image within one compatibility domain.
 ///

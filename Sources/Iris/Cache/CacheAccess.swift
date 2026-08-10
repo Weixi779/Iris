@@ -7,12 +7,20 @@
 
 import Foundation
 
-final class CacheEndpointScope: Hashable, Sendable {
-    static func == (lhs: CacheEndpointScope, rhs: CacheEndpointScope) -> Bool {
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+package final class CacheEndpointScope: Hashable, Sendable {
+    package init() {}
+
+    package static func == (lhs: CacheEndpointScope, rhs: CacheEndpointScope) -> Bool {
         lhs === rhs
     }
 
-    func hash(into hasher: inout Hasher) {
+    package func hash(into hasher: inout Hasher) {
         hasher.combine(ObjectIdentifier(self))
     }
 }
@@ -62,10 +70,10 @@ private struct ConcreteCacheAccessKeyBox<Key: Hashable & Sendable>: CacheAccessK
     }
 }
 
-struct ImageCacheAccessIdentity: Hashable, Sendable {
+package struct ImageCacheAccessIdentity: Hashable, Sendable {
     private let value: CacheAccessIdentity
 
-    init<Key: Hashable & Sendable>(
+    package init<Key: Hashable & Sendable>(
         endpoint: CacheEndpointScope,
         key: Key
     ) {
@@ -73,10 +81,10 @@ struct ImageCacheAccessIdentity: Hashable, Sendable {
     }
 }
 
-struct ImageDataCacheAccessIdentity: Hashable, Sendable {
+package struct ImageDataCacheAccessIdentity: Hashable, Sendable {
     private let value: CacheAccessIdentity
 
-    init<Key: Hashable & Sendable>(
+    package init<Key: Hashable & Sendable>(
         endpoint: CacheEndpointScope,
         key: Key
     ) {
@@ -84,14 +92,14 @@ struct ImageDataCacheAccessIdentity: Hashable, Sendable {
     }
 }
 
-struct ImageCacheAccess: Sendable {
-    let identity: ImageCacheAccessIdentity
+package struct ImageCacheAccess: Sendable {
+    package let identity: ImageCacheAccessIdentity
 
     private let valueOperation: @Sendable () -> PlatformImage?
     private let insertOperation: @Sendable (PlatformImage) -> Void
     private let removeValueOperation: @Sendable () -> Void
 
-    init(
+    package init(
         identity: ImageCacheAccessIdentity,
         value: @escaping @Sendable () -> PlatformImage?,
         insert: @escaping @Sendable (PlatformImage) -> Void,
@@ -103,27 +111,33 @@ struct ImageCacheAccess: Sendable {
         removeValueOperation = removeValue
     }
 
-    func value() -> PlatformImage? {
-        valueOperation()
+    package func value() -> PlatformImage? {
+        guard let image = valueOperation(),
+              !image.isStandardPlatformAnimation
+        else {
+            return nil
+        }
+        return image
     }
 
-    func insert(_ image: PlatformImage) {
+    package func insert(_ image: PlatformImage) {
+        guard !image.isStandardPlatformAnimation else { return }
         insertOperation(image)
     }
 
-    func removeValue() {
+    package func removeValue() {
         removeValueOperation()
     }
 }
 
-struct ImageDataCacheAccess: Sendable {
-    let identity: ImageDataCacheAccessIdentity
+package struct ImageDataCacheAccess: Sendable {
+    package let identity: ImageDataCacheAccessIdentity
 
     private let valueOperation: @Sendable () async throws -> Data?
     private let insertOperation: @Sendable (Data) async throws -> Void
     private let removeValueOperation: @Sendable () async throws -> Void
 
-    init(
+    package init(
         identity: ImageDataCacheAccessIdentity,
         value: @escaping @Sendable () async throws -> Data?,
         insert: @escaping @Sendable (Data) async throws -> Void,
@@ -135,15 +149,31 @@ struct ImageDataCacheAccess: Sendable {
         removeValueOperation = removeValue
     }
 
-    func value() async throws -> Data? {
+    package func value() async throws -> Data? {
         try await valueOperation()
     }
 
-    func insert(_ data: Data) async throws {
+    package func insert(_ data: Data) async throws {
         try await insertOperation(data)
     }
 
-    func removeValue() async throws {
+    package func removeValue() async throws {
         try await removeValueOperation()
+    }
+}
+
+private extension PlatformImage {
+    var isStandardPlatformAnimation: Bool {
+        #if canImport(UIKit)
+        images != nil
+        #elseif canImport(AppKit)
+        representations.contains { representation in
+            guard let bitmap = representation as? NSBitmapImageRep else {
+                return false
+            }
+            let frameCount = bitmap.value(forProperty: .frameCount) as? NSNumber
+            return (frameCount?.intValue ?? 1) > 1
+        }
+        #endif
     }
 }

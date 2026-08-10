@@ -24,7 +24,7 @@ public struct ImageRequest: Sendable {
     public let target: CGSize?
     public let displayScale: CGFloat
 
-    let outputGeometry: ImageOutputGeometry
+    package let outputGeometry: ImageOutputGeometry
 
     /// Creates an original-pixel request represented at `@1x`.
     ///

@@ -4,6 +4,8 @@
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
+`ImagePipeline` 位于无 UI 的 `Iris` target。`IrisCache` 与 `IrisPresentation` 都单向依赖 `Iris`，彼此不依赖：前者构造可注入的 Cache facade，后者消费配置完成的 Pipeline。
+
 ## 公共入口
 
 ```swift
@@ -61,7 +63,7 @@ ImagePipeline
 
 Pipeline 使用引用语义，但不是 Actor。四个 WorkPool Actor 分别拥有 Cache-only Load、Network-capable Load、Network 与 Decode 的进行中状态，实际读取、网络和解码工作都在 Actor 隔离域外执行。
 
-`ImageCache` 与 `ImageDataCache` 是可选的、配置完成的 `final class` endpoint。Pipeline 只依赖它们的 request-facing 语义；已知 Key 后的状态、算法和 I/O 由 endpoint 内部的 `ImageStoring` / `ImageDataStoring` 实现拥有。Pipeline 不拆解 Store 层级，也不热改 Cache 配置。
+`ImageCache` 与 `ImageDataCache` 是 `Iris` 拥有的、可选且配置完成的 `final class` facade。Pipeline 只依赖它们的 request-facing 语义与 package-only access snapshot；Key Provider、Store 合同、configured endpoint construction、状态、算法和 I/O 属于 `IrisCache`。Pipeline 不导入 `IrisCache`，也不拆解 Store 层级或热改 Cache 配置。
 
 一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、未来 Processor 以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Provider 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
 
@@ -129,7 +131,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - Retry、Attempt、POST convenience；
 - SwiftUI/UIKit 展示与动画播放器；
 - 全局单例、热插拔配置或 Registry；
-- Iris 内建的具体 Store 算法、文件布局与多层组合；
+- `Iris` Core target 内建具体 Store 算法、文件布局与多层组合；默认实现属于 `IrisCache`；
 - 高层 `ImageCache` protocol、独立 Data Read WorkPool 或空 Cache Stage；
 - 为未来阶段预留空协议、Stage、万能 Context 或 Event。
 

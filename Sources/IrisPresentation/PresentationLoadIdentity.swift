@@ -1,12 +1,13 @@
 //
 //  PresentationLoadIdentity.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import CoreGraphics
 import Foundation
+import Iris
 
 struct PresentationLoadIdentity: Hashable {
     private let pipeline: ObjectIdentifier

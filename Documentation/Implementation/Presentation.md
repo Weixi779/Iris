@@ -4,6 +4,8 @@
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Decoding 实施方案](Decoding.md)
 
+Presentation 实现位于 `IrisPresentation` target，并单向依赖无 UI 的 `Iris`。它不依赖 `IrisCache`；缓存能力已经封装在调用方交付的 `ImagePipeline` 中。
+
 ## 边界
 
 Presentation 保存 URL/point-target 意图或接收已解析的 `ImageRequest`，再通过配置完成的 `ImagePipeline` 取得 `ImageContainer`：
@@ -104,7 +106,7 @@ flowchart TD
 - Player、加载 Token 和帧 Token 都属于展示实例，不进入 Pipeline 或 Cache；
 - UIKit 与 SwiftUI 共享 Player 实现，不共享平台生命周期对象。
 
-首版仍保持单一 `Iris` SwiftPM target，只按 `Presentation/Animation`、`Presentation/UIKit` 和 `Presentation/SwiftUI` 组织物理目录。等公共边界稳定且独立发布或依赖收益成立后，再讨论拆 target。
+Player、Timeline、加载 Token 与 UIKit/SwiftUI 适配全部属于 `IrisPresentation`。`ImageContainer`、`PlatformImage` 与动画 Source/Session 合同保留在 `Iris`，因此第三方 Decoder 不需要依赖展示 target。
 
 ## 公共展示入口
 
@@ -392,7 +394,7 @@ Reduce Motion 是业务可以使用的环境信号，不是 Iris 对所有动画
 ## 文件结构
 
 ```text
-Sources/Iris/Presentation/
+Sources/IrisPresentation/
 ├── PresentationLoadIdentity.swift
 ├── Animation/
 │   ├── ImageAnimationTimeline.swift
@@ -409,7 +411,7 @@ Sources/Iris/Presentation/
     └── AnimatedNetworkImageRenderer.swift
 ```
 
-静态 Renderer 与小型私有辅助类型放在对应 Rendering/Player 文件中；没有独立 Domain、Target、Registry 或 Namespace 文件夹。
+静态 Renderer 与小型私有辅助类型放在对应 Rendering/Player 文件中；target 内不再增加 Domain、Registry 或 Namespace 层。
 
 ## 实现组成
 
@@ -421,7 +423,7 @@ Sources/Iris/Presentation/
 
 ## 验证
 
-Core/Player：
+Iris / Player：
 
 - Source 拒绝少于两帧、非正 duration、非空且非正的 cost 和不可表达的总时长；Any Source 对每个有效 index 只读取一次 cost 并稳定返回 snapshot；默认 GIF 对已知 canvas/target 返回归一化 `width × height × 4` 的非空 cost，无法表达时返回 `nil`；默认 Decoder/Source 额外拒绝超过配置的帧数，metadata 扫描可取消且不在超限前分配全帧数组；
 - Timeline 的帧边界、finite/infinite repetition 与大跨度掉帧追赶；
@@ -471,4 +473,3 @@ UIKit/SwiftUI：
 - 视频、渐进式动画数据 Provider、同步播放组或 seek API；
 - placeholder、transition、progress、retry 与自动 View 尺寸测量；
 - UIImage/NSImage subclass、associated-object 动画语义或全局 Coder Registry；
-- 首个 checkpoint 拆 SwiftPM target。

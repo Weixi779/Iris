@@ -1,11 +1,12 @@
 //
 //  NetworkImageView.swift
-//  Iris
+//  IrisPresentation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 #if canImport(UIKit) && !os(watchOS)
+import Iris
 import UIKit
 
 /// A UIKit host for images produced by an immutable `ImagePipeline`.

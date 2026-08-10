@@ -1,23 +1,11 @@
 //
-//  PlatformImage.swift
+//  PlatformImageCreation.swift
 //  Iris
 //
-//  Created by weixi on 2026/8/2.
+//  Created by weixi on 2026/8/10.
 //
 
 import CoreGraphics
-
-#if canImport(UIKit)
-import UIKit
-
-public typealias PlatformImage = UIImage
-#elseif canImport(AppKit)
-import AppKit
-
-public typealias PlatformImage = NSImage
-#else
-#error("Iris requires UIKit or AppKit.")
-#endif
 
 func platformImage(
     from image: CGImage,
