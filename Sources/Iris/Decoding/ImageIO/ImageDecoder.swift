@@ -22,12 +22,12 @@ public struct ImageDecoderConfiguration: Hashable, Sendable {
     public init(
         maximumOutputPixelCount: UInt64 = defaultMaximumOutputPixelCount,
         maximumAnimationFrameCount: Int = defaultMaximumAnimationFrameCount
-    ) throws {
+    ) throws(ImageDecoderConfigurationError) {
         guard maximumOutputPixelCount > 0 else {
-            throw ImageDecoderConfigurationError.invalidMaximumOutputPixelCount
+            throw .invalidMaximumOutputPixelCount
         }
         guard maximumAnimationFrameCount > 0 else {
-            throw ImageDecoderConfigurationError.invalidMaximumAnimationFrameCount
+            throw .invalidMaximumAnimationFrameCount
         }
         self.maximumOutputPixelCount = maximumOutputPixelCount
         self.maximumAnimationFrameCount = maximumAnimationFrameCount

@@ -252,20 +252,30 @@ struct ImageDecoderTests {
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 4, height: 2))
     }
 
-    @Test("A zero pixel policy is rejected")
+    @Test("A valid configuration preserves both resource limits")
+    func validConfiguration() throws(ImageDecoderConfigurationError) {
+        // Keep this test boundary typed so widening the public initializer back
+        // to throws(any Error) becomes a compile-time failure.
+        let configuration = try ImageDecoderConfiguration(
+            maximumOutputPixelCount: 128,
+            maximumAnimationFrameCount: 16
+        )
+
+        #expect(configuration.maximumOutputPixelCount == 128)
+        #expect(configuration.maximumAnimationFrameCount == 16)
+    }
+
+    @Test("A zero pixel policy reports the public configuration error")
     func invalidConfiguration() {
-        do {
+        #expect(
+            throws: ImageDecoderConfigurationError.invalidMaximumOutputPixelCount
+        ) {
             _ = try ImageDecoderConfiguration(maximumOutputPixelCount: 0)
-            Issue.record("Expected invalid configuration")
-        } catch let error as ImageDecoderConfigurationError {
-            #expect(error == .invalidMaximumOutputPixelCount)
-        } catch {
-            Issue.record("Unexpected error: \(error)")
         }
     }
 
     @Test(
-        "A non-positive animation frame policy is rejected",
+        "A non-positive animation frame policy reports the public configuration error",
         arguments: [0, -1]
     )
     func invalidAnimationFrameConfiguration(_ maximumFrameCount: Int) {

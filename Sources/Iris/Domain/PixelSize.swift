@@ -22,6 +22,10 @@ public struct PixelSize: Hashable, Sendable {
     }
 
     init(validWidth width: UInt64, height: UInt64) {
+        precondition(
+            width > 0 && height > 0,
+            "PixelSize dimensions must be positive"
+        )
         self.width = width
         self.height = height
     }

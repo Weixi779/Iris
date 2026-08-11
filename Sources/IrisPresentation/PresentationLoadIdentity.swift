@@ -49,14 +49,19 @@ enum PresentationRequestResolution {
             return .failed(error)
         }
 
-        guard let request = try? ImageRequest(
-            url: url,
-            pixelTarget: pixelTarget,
-            displayScale: displayScale
-        ) else {
-            return .deferred
+        do {
+            let request = try ImageRequest(
+                url: url,
+                pixelTarget: pixelTarget,
+                displayScale: displayScale
+            )
+            return .resolved(request)
+        } catch {
+            return switch error {
+            case .invalidDisplayScale:
+                .deferred
+            }
         }
-        return .resolved(request)
     }
 
     private static func resolvePixelTarget(
