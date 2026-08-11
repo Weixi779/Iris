@@ -14,7 +14,8 @@ struct IrisAnimationSource: ImageAnimationSource {
 
     private let data: Data
     private let descriptor: ImageDescriptor
-    private let outputGeometry: ImageOutputGeometry
+    private let pixelTarget: PixelSize?
+    private let displayScale: CGFloat
     private let configuration: ImageDecoderConfiguration
     private let estimatedFrameByteCount: Int?
 
@@ -22,7 +23,8 @@ struct IrisAnimationSource: ImageAnimationSource {
         data: Data,
         source: CGImageSource,
         descriptor: ImageDescriptor,
-        outputGeometry: ImageOutputGeometry,
+        pixelTarget: PixelSize?,
+        displayScale: CGFloat,
         configuration: ImageDecoderConfiguration
     ) throws {
         frameDurations = try GIFMetadata.frameDurations(
@@ -33,11 +35,12 @@ struct IrisAnimationSource: ImageAnimationSource {
         try Task.checkCancellation()
 
         let outputPixelSize = descriptor.orientedPixelSize.aspectFit(
-            within: outputGeometry.pixelTarget
+            within: pixelTarget
         )
         self.data = data
         self.descriptor = descriptor
-        self.outputGeometry = outputGeometry
+        self.pixelTarget = pixelTarget
+        self.displayScale = displayScale
         self.configuration = configuration
         estimatedFrameByteCount = outputPixelSize.estimatedRGBAByteCount
         repetition = GIFMetadata.repetition(in: data)
@@ -52,7 +55,8 @@ struct IrisAnimationSource: ImageAnimationSource {
         AnimationFrameReader(
             data: data,
             descriptor: descriptor,
-            outputGeometry: outputGeometry,
+            pixelTarget: pixelTarget,
+            displayScale: displayScale,
             configuration: configuration
         )
     }

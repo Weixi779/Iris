@@ -14,12 +14,10 @@ import Foundation
 /// next decoder to run. Once a decoder recognizes the format, failures must be
 /// thrown so corrupt or rejected data cannot silently fall through.
 ///
-/// `target` is an optional point-size intent, not an exact output size or a
-/// pixel size. Each edge is rounded up after multiplication by `displayScale`;
-/// that resolved pixel size is the actual maximum output boundary. The logical
-/// result may therefore exceed `target` by less than `1 / displayScale` on each
-/// edge. `displayScale` must be applied to the returned platform image and every
-/// lazily decoded animation frame even when `target` is `nil`.
+/// `pixelTarget` is the maximum pixel-size boundary for decoded output rather
+/// than an exact output size. Output may be smaller but must not exceed either
+/// dimension. `displayScale` must be applied to the returned platform image and
+/// every lazily decoded animation frame even when `pixelTarget` is `nil`.
 ///
 /// A Pipeline retains and may call the same decoder concurrently for its
 /// lifetime. Conforming types must therefore keep output-affecting
@@ -27,16 +25,14 @@ import Foundation
 public protocol ImageDecoding: Sendable {
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer?
 }
 
 public enum ImageDecodingError: Error, Equatable, Sendable {
     case unsupportedFormat
-    case invalidTargetSize
     case invalidDisplayScale
-    case targetPixelDimensionsOverflow
     case corruptedData
     case invalidImageMetadata
     case resourceLimitExceeded(maximumPixelCount: UInt64, requestedPixelCount: UInt64)

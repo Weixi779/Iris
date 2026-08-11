@@ -132,11 +132,11 @@ struct ImagePipelineCacheTests {
         )
         let firstRequest = try cacheRequest(
             url: URL(string: "https://example.test/first.png")!,
-            target: CGSize(width: 40, height: 40)
+            pixelTarget: PixelSize(width: 80, height: 80)
         )
         let secondRequest = try cacheRequest(
             url: URL(string: "https://example.test/second.png")!,
-            target: CGSize(width: 40, height: 40)
+            pixelTarget: PixelSize(width: 80, height: 80)
         )
 
         let first = Task { try await pipeline.image(for: firstRequest) }
@@ -163,11 +163,11 @@ struct ImagePipelineCacheTests {
             await decoder.inputs
                 == [
                     CacheDecodeInput(
-                        target: CGSize(width: 40, height: 40),
+                        pixelTarget: PixelSize(validWidth: 80, height: 80),
                         displayScale: 2
                     ),
                     CacheDecodeInput(
-                        target: CGSize(width: 40, height: 40),
+                        pixelTarget: PixelSize(validWidth: 80, height: 80),
                         displayScale: 2
                     ),
                 ]
@@ -645,8 +645,8 @@ struct ImagePipelineCacheTests {
         #expect(await decoder.decodeCount == 1)
     }
 
-    @Test("The same Data key with different geometry splits Cache and Decode work")
-    func differentGeometrySplitsCachedWork() async throws {
+    @Test("The same Data key with different pixel targets splits Cache and Decode work")
+    func differentPixelTargetsSplitCachedWork() async throws {
         let lookupsStarted = CacheCountEvent(expectedCount: 2)
         let releaseLookups = CacheSignal()
         let dataStore = CacheDataStore<String>(
@@ -667,11 +667,11 @@ struct ImagePipelineCacheTests {
             )
         )
         let firstRequest = try cacheRequest(
-            target: CGSize(width: 40, height: 40),
+            pixelTarget: PixelSize(width: 80, height: 80),
             displayScale: 2
         )
         let secondRequest = try cacheRequest(
-            target: CGSize(width: 80, height: 80),
+            pixelTarget: PixelSize(width: 160, height: 160),
             displayScale: 2
         )
 
@@ -694,11 +694,11 @@ struct ImagePipelineCacheTests {
             Set(await decoder.inputs)
                 == Set([
                     CacheDecodeInput(
-                        target: CGSize(width: 40, height: 40),
+                        pixelTarget: PixelSize(validWidth: 80, height: 80),
                         displayScale: 2
                     ),
                     CacheDecodeInput(
-                        target: CGSize(width: 80, height: 80),
+                        pixelTarget: PixelSize(validWidth: 160, height: 160),
                         displayScale: 2
                     ),
                 ])
@@ -926,12 +926,12 @@ struct ImagePipelineCacheTests {
 
 private func cacheRequest(
     url: URL = URL(string: "https://example.test/cache-image.png")!,
-    target: CGSize? = nil,
+    pixelTarget: PixelSize? = nil,
     displayScale: CGFloat = 2
 ) throws -> ImageRequest {
     try ImageRequest(
         url: url,
-        target: target,
+        pixelTarget: pixelTarget,
         displayScale: displayScale
     )
 }
@@ -1289,7 +1289,7 @@ private actor CacheProvider: ImageNetworkProvider {
 }
 
 private struct CacheDecodeInput: Hashable, Sendable {
-    let target: CGSize?
+    let pixelTarget: PixelSize?
     let displayScale: CGFloat
 }
 
@@ -1318,11 +1318,14 @@ private actor CacheDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer? {
         inputs.append(
-            CacheDecodeInput(target: target, displayScale: displayScale)
+            CacheDecodeInput(
+                pixelTarget: pixelTarget,
+                displayScale: displayScale
+            )
         )
         if let decodeObserved {
             await decodeObserved.signal()

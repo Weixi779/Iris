@@ -115,17 +115,9 @@ struct ImageDescriptor: Sendable {
     }
 }
 
-struct PixelSize: Hashable, Sendable {
-    let width: UInt64
-    let height: UInt64
-
+extension PixelSize {
     var maximumDimension: UInt64 {
         max(width, height)
-    }
-
-    init(validWidth width: UInt64, height: UInt64) {
-        self.width = width
-        self.height = height
     }
 
     func pixelCount() throws -> UInt64 {
@@ -136,7 +128,7 @@ struct PixelSize: Hashable, Sendable {
         return result
     }
 
-    func aspectFit(within target: ResolvedPixelTarget?) -> Self {
+    func aspectFit(within target: PixelSize?) -> Self {
         guard let target else { return self }
 
         let widthRatio = Double(target.width) / Double(width)

@@ -69,7 +69,8 @@ public final class ImagePipeline: Sendable {
                 let identity = CachedImageLoadWorkIdentity(
                     dataCache: dataCacheAccess.identity,
                     imageCache: imageCacheAccess?.identity,
-                    outputGeometry: request.outputGeometry
+                    pixelTarget: request.pixelTarget,
+                    displayScale: request.displayScale
                 )
                 let subscription = await cachedImageWorkPool.subscribe(
                     to: identity
@@ -99,7 +100,8 @@ public final class ImagePipeline: Sendable {
                 networkRequestIdentity: networkRequest.identity,
                 dataCache: dataCacheAccess?.identity,
                 imageCache: imageCacheAccess?.identity,
-                outputGeometry: request.outputGeometry
+                pixelTarget: request.pixelTarget,
+                displayScale: request.displayScale
             )
             let subscription = await imageWorkPool.subscribe(
                 to: identity
@@ -222,13 +224,14 @@ public final class ImagePipeline: Sendable {
 
         let identity = DecodeWorkIdentity(
             encodedData: encodedData.workIdentity,
-            outputGeometry: request.outputGeometry
+            pixelTarget: request.pixelTarget,
+            displayScale: request.displayScale
         )
         let decoders = decoders
         let subscription = await decodeWorkPool.subscribe(to: identity) {
             try await Self.runDecoderChain(
                 encodedData.data,
-                target: request.target,
+                pixelTarget: request.pixelTarget,
                 displayScale: request.displayScale,
                 using: decoders
             )
@@ -238,7 +241,7 @@ public final class ImagePipeline: Sendable {
 
     private static func runDecoderChain(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat,
         using decoders: [any ImageDecoding]
     ) async throws -> ImageContainer {
@@ -246,7 +249,7 @@ public final class ImagePipeline: Sendable {
         for decoder in decoders {
             if let container = try await decoder.decode(
                 data,
-                target: target,
+                pixelTarget: pixelTarget,
                 displayScale: displayScale
             ) {
                 try Task.checkCancellation()
@@ -267,7 +270,8 @@ private enum CacheLookup<Output: Sendable>: Sendable {
 private struct CachedImageLoadWorkIdentity: Hashable, Sendable {
     let dataCache: ImageDataCacheAccessIdentity
     let imageCache: ImageCacheAccessIdentity?
-    let outputGeometry: ImageOutputGeometry
+    let pixelTarget: PixelSize?
+    let displayScale: CGFloat
 }
 
 /// Identifies one complete network-capable load inside this Pipeline.
@@ -278,10 +282,12 @@ private struct NetworkImageLoadWorkIdentity: Hashable, Sendable {
     let networkRequestIdentity: ImageNetworkRequestIdentity
     let dataCache: ImageDataCacheAccessIdentity?
     let imageCache: ImageCacheAccessIdentity?
-    let outputGeometry: ImageOutputGeometry
+    let pixelTarget: PixelSize?
+    let displayScale: CGFloat
 }
 
 struct DecodeWorkIdentity: Hashable, Sendable {
     let encodedData: EncodedDataWorkIdentity
-    let outputGeometry: ImageOutputGeometry
+    let pixelTarget: PixelSize?
+    let displayScale: CGFloat
 }

@@ -11,14 +11,14 @@
 ```swift
 public struct ImageRequest: Sendable {
     public let url: URL
-    public let target: CGSize?
+    public let pixelTarget: PixelSize?
     public let displayScale: CGFloat
 
     public init(url: URL)
 
     public init(
         url: URL,
-        target: CGSize? = nil,
+        pixelTarget: PixelSize? = nil,
         displayScale: CGFloat
     ) throws(ImageRequestError)
 }
@@ -38,14 +38,14 @@ public final class ImagePipeline: Sendable {
 `ImageRequest` 只描述调用方想要的结果：
 
 - `url` 是已经解析完成的最终资源 URL；
-- `target` 是可选的 point-size 降采样意图，不是精确输出尺寸；每条边按 `ceil(target × displayScale)` 解析，resolved pixel target 才是真正的最大输出边界，换算回 points 时允许小于 `1 / displayScale` 的向上取整余量；
-- `displayScale` 是已经解析完成的具体倍率，即使 target 为空也保留；
+- `pixelTarget` 是可选的正整数最大像素边界，不是精确输出尺寸；输出可以更小，但不能超过任一边；内置 Raster Decoder 保持宽高比且不放大，Vector Decoder 可以在边界内按目标栅格化；
+- `displayScale` 是已经解析完成的具体倍率，即使 pixel target 为空也保留；
 - `ImageRequest(url:)` 是无环境的确定性 convenience：保持原始像素并使用 `@1x` representation；它不代表自动选择当前屏幕倍率；
-- 只要调用方提供 point target，就必须同时提供显式 display scale；直接调用 Pipeline 时由调用方完成这个解析；
-- 非法 target、scale 与像素溢出在 Request 构造时拒绝；
+- 直接调用 Core 时，调用方提供最终 pixel target，不把 point-size 意图交给 Decoder；
+- 非法 PixelSize 在 PixelSize 构造时拒绝，非法 scale 在 Request 构造时拒绝；
 - Request 不携带 Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
-SwiftUI/UIKit URL convenience 保存 URL 与 point target 意图，并在具体展示环境可用时从当前 Environment/Trait 取得 displayScale，再构造显式 Request。Environment/Trait 的 scale 改变会产生新的 output geometry 与 Presentation Load identity。Core 不读取全局屏幕倍率，也不提供 `.automatic`；UI 路径不会借用 `ImageRequest(url:)` 的 `@1x` fallback。
+SwiftUI/UIKit URL convenience 保存 URL 与 point target 意图，并在具体展示环境可用时从当前 Environment/Trait 取得 displayScale，逐边 `ceil(target × displayScale)` 得到一次规范化的 pixel target，再构造显式 Request。Environment/Trait 的 scale 改变会产生新的 pixel target、display scale 与 Presentation Load identity。Core 不读取全局屏幕倍率，也不提供 `.automatic`；UI 路径不会借用 `ImageRequest(url:)` 的 `@1x` fallback。
 
 ## 所有权
 
@@ -107,16 +107,16 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 
 ## 合并语义
 
-- Cached Image Load 根据 Data Cache access、可选 Image Cache access 与 output geometry 合并完整 Cache-only read → Decode；
-- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access 与 output geometry 合并回源链路；
-- Network 只根据 `ImageNetworkRequestIdentity` 合并；target 与 displayScale 不参与网络身份；
-- Decode 根据 encoded snapshot、target 与 displayScale 合并；URL 不重复进入 Decode Key；
+- Cached Image Load 根据 Data Cache access、可选 Image Cache access、pixel target 与 display scale 合并完整 Cache-only read → Decode；
+- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access、pixel target 与 display scale 合并回源链路；
+- Network 只根据 `ImageNetworkRequestIdentity` 合并；pixel target 与 displayScale 不参与网络身份；
+- Decode 根据 encoded snapshot、pixel target 与 displayScale 合并；URL 不重复进入 Decode Key；
 - Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
-- 同一 URL 的不同 target/scale 可以共享网络 Data，但必须独立 Decode；
+- 同一 URL 的不同 pixel target/scale 可以共享网络 Data，但必须独立 Decode；
 - 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
 - Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Pool，且配置不可变；
 - Provider preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
-- 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + output geometry；
+- 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale；
 - Work 完成即移除 Entry，顺序调用会重新执行，Pipeline 不把 WorkPool 当缓存。
 
 ## Priority 与取消
@@ -138,14 +138,14 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 ## 验证
 
 - Image Cache fast hit 不访问 Data Store、Provider 或 Decoder，并重建 `.poster`；
-- 相同 Cache-only Identity 共享 Data read → Decode，不同 geometry 安全分流；
+- 相同 Cache-only Identity 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
 - Data miss 后每个 Consumer 独立准备 Provider Request，相同 Network-capable Identity 再合并回源链路；
-- 相同 Network Identity、不同 target/displayScale 的 Network 共享、Decode 分流与取消隔离；
+- 相同 Network Identity、不同 pixelTarget/displayScale 的 Network 共享、Decode 分流与取消隔离；
 - Data lookup/insert 错误透传，Network decode 失败不回写；
 - `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
 - URL-only Core convenience 保持原始像素并生成 `@1x` PlatformImage；
-- target nil 时 Poster 与动画帧的显式 displayScale；
-- UI 环境 scale 改变时重新解析 Request，并以新的 output geometry 发起 Load；
+- pixelTarget nil 时 Poster 与动画帧的显式 displayScale；
+- UI 环境 scale 改变时重新解析 Request，并以新的 pixel target 与 display scale 发起 Load；
 - ordered fallback、claimed failure 和 unsupported format；
 - Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
 - WorkPool、Store 合同、默认 Provider 与 ImageIO 原有单元测试。

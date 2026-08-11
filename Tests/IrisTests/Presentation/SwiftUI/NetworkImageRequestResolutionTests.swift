@@ -28,8 +28,9 @@ struct NetworkImageRequestResolutionTests {
             Issue.record("A valid URL intent must resolve")
             return
         }
+        let expectedPixelTarget = try PixelSize(width: 60, height: 30)
         #expect(request.url == url)
-        #expect(request.target == CGSize(width: 20, height: 10))
+        #expect(request.pixelTarget == expectedPixelTarget)
         #expect(request.displayScale == 3)
     }
 
@@ -37,7 +38,7 @@ struct NetworkImageRequestResolutionTests {
     func resolvedRequest() throws {
         let request = try ImageRequest(
             url: #require(URL(string: "https://example.test/resolved.png")),
-            target: CGSize(width: 12, height: 8),
+            pixelTarget: PixelSize(width: 24, height: 16),
             displayScale: 2
         )
 
@@ -49,7 +50,7 @@ struct NetworkImageRequestResolutionTests {
             return
         }
         #expect(resolved.url == request.url)
-        #expect(resolved.target == request.target)
+        #expect(resolved.pixelTarget == request.pixelTarget)
         #expect(resolved.displayScale == 2)
     }
 
@@ -65,8 +66,8 @@ struct NetworkImageRequestResolutionTests {
         }
     }
 
-    @Test("Invalid URL geometry becomes a deterministic failure")
-    func invalidGeometry() throws {
+    @Test("An invalid point target becomes a deterministic failure")
+    func invalidPointTarget() throws {
         let url = try #require(URL(string: "https://example.test/invalid.png"))
         let resolution = NetworkImageInput.url(
             url,
@@ -75,9 +76,50 @@ struct NetworkImageRequestResolutionTests {
         .resolve(displayScale: 2)
 
         guard case let .failed(error) = resolution else {
-            Issue.record("Invalid target geometry must fail resolution")
+            Issue.record("An invalid point target must fail resolution")
             return
         }
         #expect(error == .invalidTargetSize)
+    }
+
+    @Test("An overflowing point target fails during presentation resolution")
+    func overflowingPointTarget() throws {
+        let url = try #require(URL(string: "https://example.test/overflow.png"))
+        let resolution = NetworkImageInput.url(
+            url,
+            target: CGSize(width: CGFloat(UInt64.max), height: 1)
+        )
+        .resolve(displayScale: 1)
+
+        guard case let .failed(error) = resolution else {
+            Issue.record("An overflowing target must fail resolution")
+            return
+        }
+        #expect(error == .pixelDimensionsOverflow)
+    }
+
+    @Test("Equivalent point intents resolve to one canonical pixel target")
+    func canonicalPixelTarget() throws {
+        let url = try #require(URL(string: "https://example.test/canonical.png"))
+        let first = NetworkImageInput.url(
+            url,
+            target: CGSize(width: 1.1, height: 2.1)
+        )
+        .resolve(displayScale: 2)
+        let second = NetworkImageInput.url(
+            url,
+            target: CGSize(width: 1.4, height: 2.4)
+        )
+        .resolve(displayScale: 2)
+
+        guard case let .resolved(firstRequest) = first,
+              case let .resolved(secondRequest) = second
+        else {
+            Issue.record("Valid point targets must resolve")
+            return
+        }
+        let expectedPixelTarget = try PixelSize(width: 3, height: 5)
+        #expect(firstRequest.pixelTarget == expectedPixelTarget)
+        #expect(firstRequest.pixelTarget == secondRequest.pixelTarget)
     }
 }

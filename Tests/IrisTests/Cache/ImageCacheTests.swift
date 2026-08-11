@@ -40,14 +40,23 @@ struct ImageCacheTests {
         #expect(cache.value(for: request) == nil)
     }
 
-    @Test("Iris appends output geometry to the resource key")
+    @Test("Iris appends the pixel target and display scale to the resource key")
     func completeImageKey() throws {
         let store = TestImageStore<ImageCacheKey<String>>()
         let cache = ImageCache(store: store)
         let image = try TestImageFactory.platformImage()
-        let original = try request(target: CGSize(width: 20, height: 10), scale: 2)
-        let differentTarget = try request(target: CGSize(width: 30, height: 10), scale: 2)
-        let differentScale = try request(target: CGSize(width: 20, height: 10), scale: 3)
+        let original = try request(
+            pixelTarget: PixelSize(width: 40, height: 20),
+            scale: 2
+        )
+        let differentTarget = try request(
+            pixelTarget: PixelSize(width: 60, height: 20),
+            scale: 2
+        )
+        let differentScale = try request(
+            pixelTarget: PixelSize(width: 40, height: 20),
+            scale: 3
+        )
 
         cache.insert(image, for: original)
 
@@ -55,7 +64,7 @@ struct ImageCacheTests {
         #expect(cache.value(for: differentScale) == nil)
         let key = try #require(store.keys.first)
         #expect(key.resourceKey == original.url.absoluteString)
-        #expect(key.target == CGSize(width: 20, height: 10))
+        #expect(key.pixelTarget == original.pixelTarget)
         #expect(key.displayScale == 2)
     }
 
@@ -135,7 +144,8 @@ struct ImageCacheTests {
         let request = try request()
         let key = ImageCacheKey(
             resourceKey: request.url.absoluteString,
-            outputGeometry: request.outputGeometry
+            pixelTarget: request.pixelTarget,
+            displayScale: request.displayScale
         )
 
         store.insert(try standardPlatformAnimation(), for: key)
@@ -175,12 +185,12 @@ struct ImageCacheTests {
     #endif
 
     private func request(
-        target: CGSize? = nil,
+        pixelTarget: PixelSize? = nil,
         scale: CGFloat = 2
     ) throws -> ImageRequest {
         try ImageRequest(
             url: URL(string: "https://cdn.example.test/image@2x.png?quality=80")!,
-            target: target,
+            pixelTarget: pixelTarget,
             displayScale: scale
         )
     }

@@ -14,7 +14,7 @@ import SwiftUI
 ///
 /// The URL initializer resolves its optional point target with the current
 /// SwiftUI display scale. The resolved-request initializer preserves the
-/// caller's geometry exactly.
+/// caller's pixel target and display scale exactly.
 @MainActor
 public struct NetworkImage<Renderer: NetworkImageRendering>: View {
     @Environment(\.displayScale) private var displayScale
@@ -150,15 +150,12 @@ enum NetworkImageTaskIdentity: Hashable {
 
 enum NetworkImageResolutionFailure: Hashable {
     case invalidTargetSize
-    case invalidDisplayScale
     case pixelDimensionsOverflow
 
-    init(_ error: ImageRequestError) {
+    init(_ error: PresentationRequestError) {
         self = switch error {
         case .invalidTargetSize:
             .invalidTargetSize
-        case .invalidDisplayScale:
-            .invalidDisplayScale
         case .pixelDimensionsOverflow:
             .pixelDimensionsOverflow
         }

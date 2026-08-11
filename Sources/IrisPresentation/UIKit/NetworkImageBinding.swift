@@ -26,7 +26,7 @@ final class NetworkImageBinding {
     private var executionState = ExecutionState.idle
     private var loadToken: PresentationLoadToken?
     private var loadTask: Task<Void, Never>?
-    private var resolutionError: ImageRequestError?
+    private var resolutionError: PresentationRequestError?
 
     init(
         pipeline: ImagePipeline,
@@ -68,7 +68,7 @@ final class NetworkImageBinding {
         renderer.reset()
     }
 
-    func failResolution(with error: ImageRequestError) {
+    func failResolution(with error: PresentationRequestError) {
         invalidateLoad()
         requestedIdentity = nil
         resolutionError = error

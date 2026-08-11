@@ -20,7 +20,7 @@ struct ImagePipelineTests {
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            target: CGSize(width: 2, height: 2),
+            pixelTarget: PixelSize(width: 2, height: 2),
             displayScale: 1
         )
 
@@ -61,7 +61,6 @@ struct ImagePipelineTests {
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            target: nil,
             displayScale: 3
         )
 
@@ -71,8 +70,8 @@ struct ImagePipelineTests {
         #expect(
             await recorder.inputs
                 == [
-                    PipelineDecodeInput(target: nil, displayScale: 3),
-                    PipelineDecodeInput(target: nil, displayScale: 3),
+                    PipelineDecodeInput(pixelTarget: nil, displayScale: 3),
+                    PipelineDecodeInput(pixelTarget: nil, displayScale: 3),
                 ]
         )
     }
@@ -198,7 +197,7 @@ struct ImagePipelineTests {
         #expect(await decoderRecorder.names == ["decoder"])
     }
 
-    @Test("Display scale remains part of Decode Work identity without a target")
+    @Test("Display scale remains part of Decode Work identity without a pixel target")
     func displayScaleSeparatesDecodeWork() async throws {
         let networkIdentityCompared = PipelineSignal()
         let provider = ControlledPipelineProvider(
@@ -531,8 +530,8 @@ struct ImagePipelineTests {
         #expect(await decodeProbe.cancellationCount == 0)
     }
 
-    @Test("Cancelling one geometry preserves Network work shared by another")
-    func oneGeometryCancellationDuringNetwork() async throws {
+    @Test("Cancelling one output variant preserves shared Network work")
+    func oneOutputCancellationDuringNetwork() async throws {
         let networkIdentityCompared = PipelineSignal()
         let provider = ControlledPipelineProvider(
             data: try TestImageFactory.encodedImage(width: 2, height: 1),
@@ -741,7 +740,7 @@ private actor UniquePipelineProvider: ImageNetworkProvider {
 }
 
 private struct PipelineDecodeInput: Hashable, Sendable {
-    let target: CGSize?
+    let pixelTarget: PixelSize?
     let displayScale: CGFloat
 }
 
@@ -760,7 +759,7 @@ private struct FakeQOIDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) -> ImageContainer? {
         guard data.starts(with: [0x71, 0x6F, 0x69, 0x66]) else {
@@ -776,13 +775,13 @@ private actor PipelineDecoderRecorder {
 
     func record(
         name: String,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) {
         names.append(name)
         inputs.append(
             PipelineDecodeInput(
-                target: target,
+                pixelTarget: pixelTarget,
                 displayScale: displayScale
             )
         )
@@ -796,12 +795,12 @@ private struct RecordingPipelineDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer? {
         await recorder.record(
             name: name,
-            target: target,
+            pixelTarget: pixelTarget,
             displayScale: displayScale
         )
         return switch outcome {
@@ -835,12 +834,12 @@ private actor ControlledPipelineDecoderProbe {
     }
 
     func decode(
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer {
         invocations.append(
             PipelineDecodeInput(
-                target: target,
+                pixelTarget: pixelTarget,
                 displayScale: displayScale
             )
         )
@@ -860,11 +859,11 @@ private struct ControlledPipelineDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer? {
         try await probe.decode(
-            target: target,
+            pixelTarget: pixelTarget,
             displayScale: displayScale
         )
     }

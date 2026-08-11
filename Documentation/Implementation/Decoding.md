@@ -1,6 +1,6 @@
 # Decoding 实施方案
 
-> 状态：ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 尚待迁移。
+> 状态：V1 的 ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 等额外格式不属于 V1。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation 实施方案](Presentation.md) · [Work Pool 实施方案](WorkPool.md)
 
@@ -9,7 +9,7 @@
 Decoding 的公开扩展只负责：
 
 ```text
-Data + target? + displayScale
+Data + pixelTarget? + displayScale
 → ImageContainer
 ```
 
@@ -21,7 +21,7 @@ Data + target? + displayScale
 public protocol ImageDecoding: Sendable {
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer?
 }
@@ -31,7 +31,7 @@ public protocol ImageDecoding: Sendable {
 - Container：完成解码；
 - `throw`：已经认领格式但失败，终止 fallback。
 
-`target` 是可选的 point-size 降采样意图，不是精确输出尺寸。每条边按 `ceil(target × displayScale)` 解析，resolved pixel target 才是真正的最大输出边界；换算回 points 时允许小于 `1 / displayScale` 的向上取整余量。`nil` 只表示不按展示尺寸降采样。`displayScale` 始终存在，并同时约束 Poster 和延迟动画帧的 PlatformImage representation。
+`pixelTarget` 是可选的最大像素边界，不是精确输出尺寸；它已经是验证完成的正整数 `PixelSize`，Decoder 不再接收或换算 point-size 意图。`nil` 表示保持源像素。`displayScale` 始终独立存在，并同时约束 Poster 和延迟动画帧的 PlatformImage representation。
 
 Pipeline 初始化时取得完整、有序的 Decoder 数组。自定义数组是完整替换，不会自动追加 `ImageDecoder`；Decoder 值在 Pipeline 生命周期内复用，必须允许并发调用且不能热改输出配置。
 
@@ -53,17 +53,17 @@ Pipeline 使用独立 Decode Work Pool：
 ```text
 DecodeWorkIdentity
 = EncodedDataWorkIdentity
-+ target
++ pixelTarget
 + displayScale
 ```
 
 - encoded identity 是一次不可持久化的 bytes snapshot 证明；
 - URL、Data Cache Key 或 Data 哈希不能替代它；
-- target 与 displayScale 均参与严格相等性，`nil target @2x` 与 `nil target @3x` 不合并；
+- pixelTarget 与 displayScale 均参与严格相等性，`nil pixelTarget @2x` 与 `nil pixelTarget @3x` 不合并；
 - Decoder 链不重复进入 Key，因为每个 Pipeline 拥有独立 Pool，且链在初始化后不变；
 - Work Identity 不是最终 Image Cache Key；跨 Pipeline 的最终结果兼容性由 Image Cache endpoint 与 backing logical keyspace 边界承担。
 
-公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Provider Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 geometry 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
+公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Provider Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 pixel target 或 display scale 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
 
 Network 与 Data Cache 在 Decode WorkPool 汇流：一次共享 Network Work 只创建一个 snapshot identity；Data Store 的每次独立命中创建新的 identity，而同一 Cache-only Work 的 Consumer 共享它。Decode WorkPool 自身仍只保存进行中的 Entry。
 
@@ -75,16 +75,16 @@ Network 与 Data Cache 在 Decode WorkPool 汇流：一次共享 Network Work �
 Data
 → openSource
 → ImageDescriptor
-→ orientation-aware pixel geometry
+→ oriented PixelSize
 → admission
 → ImageIO decode / thumbnail
 → PlatformImage
 → ImageContainer
 ```
 
-内置实现把 `target × displayScale` 的每条边向上取整为 internal `ResolvedPixelTarget`。没有 target 时保持源像素；无论是否存在 target，最终 PlatformImage 都使用显式 displayScale。Core `ImageRequest(url:)` convenience 为这条原图路径显式提供 `@1x`，不是 Decoder 自己猜测屏幕环境。
+内置实现直接消费 Request 中已经规范化的 `pixelTarget`。没有 pixel target 时保持源像素；无论是否存在 pixel target，最终 PlatformImage 都使用显式 displayScale。Core `ImageRequest(url:)` convenience 为这条原图路径显式提供 `@1x`，不是 Decoder 自己猜测屏幕环境。
 
-静态图和 GIF 帧共享无状态 ImageIO primitive，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Resolved pixel target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
+静态图和 GIF 帧共享无状态 ImageIO primitive，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Pixel target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
 
 `ImageDecoderConfiguration.maximumOutputPixelCount` 在像素创建前后都执行。`maximumAnimationFrameCount` 必须为正数，默认 `4_096`；Decoder 在获得 source frame count 后、分配 durations 等 O(frameCount) metadata 容器或开始逐帧扫描前拒绝超限动画，并在遍历每一帧前检查 Task cancellation。
 
@@ -102,7 +102,7 @@ ImageContainer
 
 `image` 始终可立即展示。`.animated` 表示还存在格式无关的 Animation Source，不表示正在播放。
 
-默认 GIF Source 保存 encoded Data、Descriptor、resolved pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同几何、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；Presentation 只消费通过准入后冻结的时间线 metadata，并负责播放器、暂停恢复和 UI 生命周期。
+默认 GIF Source 保存 encoded Data、Descriptor、pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同 pixel target、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；Presentation 只消费通过准入后冻结的时间线 metadata，并负责播放器、暂停恢复和 UI 生命周期。
 
 ## 并发与取消
 
@@ -114,18 +114,18 @@ ImageContainer
 ## 当前验证
 
 - ordered fallback、claimed failure 与 unsupported format；
-- 相同 Cache-only Load 共享 Data read → Decode，不同 geometry 安全分流；
-- Data miss 后相同 Network-capable Load 合并回源，不同 target 或 scale 分流并共享 Network；
+- 相同 Cache-only Load 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
+- Data miss 后相同 Network-capable Load 合并回源，不同 pixel target 或 scale 分流并共享 Network；
 - Data lookup/insert 错误透传，取消后的 Data 返回不启动 Decode 或后续写入；
-- target nil 时静态图、GIF Poster 与 Frame 保留 displayScale；
-- ImageIO 原尺寸、target downsample、orientation、undersize 与像素准入；
+- pixelTarget nil 时静态图、GIF Poster 与 Frame 保留 displayScale；
+- ImageIO 原尺寸、pixel-target downsample、orientation、undersize 与像素准入；
 - GIF 循环、Session 隔离、重复取帧和帧 detach；
 - 动画 frame-count 上下界、超限时不分配逐帧 metadata，以及 metadata 遍历期间取消；
 - Consumer 独立取消及最后 Consumer 取消。
 
 ## 后续
 
-- 迁移 SVG Decoder 并完成多平台依赖门禁；
+- SVG 等额外格式 Decoder 只在未来出现真实 Consumer 后重新评估；V1 不实现格式插件或注册表；
 - APNG、WebP、HEICS 动画 Source；
 - 定义 Processor identity 与最终图片身份的具体表达。
 

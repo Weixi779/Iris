@@ -57,18 +57,12 @@ public struct ImageDecoder: ImageDecoding {
     @concurrent
     public func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) async throws -> ImageContainer? {
         try Task.checkCancellation()
-        let outputGeometry: ImageOutputGeometry
-        do {
-            outputGeometry = try ImageOutputGeometry(
-                target: target,
-                displayScale: displayScale
-            )
-        } catch {
-            throw ImageDecodingError(error)
+        guard displayScale.isFinite, displayScale > 0 else {
+            throw ImageDecodingError.invalidDisplayScale
         }
         guard let (source, descriptor) = try Self.openSource(from: data) else {
             return nil
@@ -82,7 +76,8 @@ public struct ImageDecoder: ImageDecoding {
                 data: data,
                 source: source,
                 descriptor: descriptor,
-                outputGeometry: outputGeometry,
+                pixelTarget: pixelTarget,
+                displayScale: displayScale,
                 configuration: configuration
             )
         } else {
@@ -92,12 +87,12 @@ public struct ImageDecoder: ImageDecoding {
         let decoded = try source.decodedImage(
             at: 0,
             descriptor: descriptor,
-            target: outputGeometry.pixelTarget,
+            pixelTarget: pixelTarget,
             configuration: configuration
         )
         let image = platformImage(
             from: decoded,
-            scale: outputGeometry.displayScale
+            scale: displayScale
         )
         try Task.checkCancellation()
 
@@ -108,19 +103,6 @@ public struct ImageDecoder: ImageDecoding {
             image: image,
             animation: .animated(try AnyImageAnimationSource(animationSource))
         )
-    }
-}
-
-private extension ImageDecodingError {
-    init(_ error: ImageOutputGeometryError) {
-        self = switch error {
-        case .invalidTargetSize:
-            .invalidTargetSize
-        case .invalidDisplayScale:
-            .invalidDisplayScale
-        case .pixelDimensionsOverflow:
-            .targetPixelDimensionsOverflow
-        }
     }
 }
 

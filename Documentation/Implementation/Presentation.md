@@ -199,18 +199,18 @@ Pipeline 在 Host 构造时注入并保持不变。首个 checkpoint 不增加�
 
 ### URL 意图与 displayScale
 
-Core `ImageRequest` 是已解析的 Pipeline 请求：带 point target 时必须显式给出 `displayScale`，直接调用 `ImagePipeline.image(for:)` 不猜测屏幕或 UI 环境。`ImageRequest(url:)` 是无 target 的确定性 convenience，表示保留原始像素并以 `@1x` 构造 PlatformImage。
+Core `ImageRequest` 是已解析的 Pipeline 请求：只保存可选的最终 `pixelTarget` 与独立的 `displayScale`，不保存 point target，也不猜测屏幕或 UI 环境。`ImageRequest(url:)` 是无 pixel target 的确定性 convenience，表示保留原始像素并以 `@1x` 构造 PlatformImage。
 
 Presentation 的 URL convenience 保存 `URL + optional point target` 意图，由具体展示环境解析 scale 后再构造 Core Request：
 
-- 内部先将 URL 意图解析为 `.none`、`.deferred`、`.resolved(ImageRequest)` 或 `.failed(ImageRequestError)`；只有 `.resolved` 产生 `PresentationLoadIdentity` 并进入 Pipeline，未校验的 `CGSize` / `CGFloat` 不直接成为 Load Identity；
+- 内部先将 URL 意图解析为 `.none`、`.deferred`、`.resolved(ImageRequest)` 或 `.failed(PresentationRequestError)`；只有 `.resolved` 产生 `PresentationLoadIdentity` 并进入 Pipeline，未校验的 `CGSize` / `CGFloat` 不直接成为 Load Identity；
 - `.none` 执行 reset；`.deferred` 保留 URL/target 意图，但会取消旧 Load、停止 Player 并清空旧图，在有效 environment scale 出现前不创建 Load Token 或调用 Pipeline；
 - UIKit 从 Host View 所在 window 的 Trait Environment 读取 `displayScale`；detached URL intent 延迟 Load，进入具体 window 时重新解析，之后 trait scale 变化会形成新的 resolved Request；单纯 detach 只暂停播放并保留已展示图片；
 - SwiftUI initializer 只保存 URL/target 意图，View body 取得 `EnvironmentValues.displayScale` 后才形成 resolved Request，不在 Environment 注入前提前猜测；
-- target 非法或 `target × displayScale` 溢出时进入 `.failed`：先取消旧 Load、停止 Player 并清空旧图，再保留内部 `ImageRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
-- 相同的确定性 geometry 错误不自动循环重试；URL、target 或有效 environment scale 变化时重新执行纯解析，解析成功后才启动 Load；
-- scale 变化会改变 `request.outputGeometry` 与 Presentation Load Identity，因此重新加载正确像素结果；
-- 显式 `ImageRequest` overload 将调用方给定的 geometry 视为已解析事实，不随 UI scale 变化重写；
+- Presentation 逐边以 `ceil(target × displayScale)` 解析正整数 pixel target；target 非法或乘法溢出时进入 `.failed`：先取消旧 Load、停止 Player 并清空旧图，再保留内部 `PresentationRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
+- 相同的确定性解析错误不自动循环重试；URL、target 或有效 environment scale 变化时重新执行纯解析，解析成功后才启动 Load；
+- scale 变化会改变 resolved pixel target、`request.displayScale` 与 Presentation Load Identity，因此重新加载正确像素结果；
+- 显式 `ImageRequest` overload 将调用方给定的 pixel target 与 display scale 视为已解析事实，不随 UI scale 变化重写；
 - 不读取全局 main screen、focus screen、thread-local current trait，也不在 Pipeline 中安装动态 scale provider。
 
 ## 加载生命周期
@@ -227,7 +227,7 @@ new request
 → only current result may update UI
 ```
 
-- 两端使用相同的 `PresentationLoadIdentity = ObjectIdentifier(pipeline) + request.url + request.outputGeometry`；它只决定某个展示目标是否需要重新 Load，不是 Network Work Identity 或 Cache Key；
+- 两端使用相同的 `PresentationLoadIdentity = ObjectIdentifier(pipeline) + request.url + request.pixelTarget + request.displayScale`；它只决定某个展示目标是否需要重新 Load，不是 Network Work Identity 或 Cache Key；
 - Loader 分开保存 requested Identity 与 execution state；相同 Identity 只在当前仍为 loading 或已成功交付时幂等，已 canceled/failed 的 execution 再次进入则创建新 Token 并重启；
 - Task cancellation 用于释放资源；Token 相等才是结果仍有权更新该展示目标的证明；
 - Token 使用私有引用身份，不使用可溢出的计数器，也不成为 Work Identity；
@@ -447,7 +447,7 @@ UIKit/SwiftUI：
 - 同一入口和 animated Renderer 均可展示 static/animated Container；
 - 默认 Renderer 对 animated 只显示 `container.image`，不创建 Session；
 - 相同 Presentation Load Identity 在 loading/loaded 时不重启，取消或失败后再次执行则替换 Token 并重启；
-- URL convenience 从具体 UIKit/SwiftUI 环境解析 scale；UIKit 在 scale 无效时延迟而非发起 `@1x` Load，attach 或 scale 变化后重载；非法 target 或 geometry 溢出进入内部 failed resolution，清空旧展示、不调用 Pipeline 且不自动自旋重试，输入或有效 scale 变化后可重新解析；显式 ImageRequest 不被环境改写；
+- URL convenience 从具体 UIKit/SwiftUI 环境解析 scale 与 pixel target；UIKit 在 scale 无效时延迟而非发起 `@1x` Load，attach 或 scale 变化后重载；非法 target 或像素换算溢出进入内部 failed resolution，清空旧展示、不调用 Pipeline 且不自动自旋重试，输入或有效 scale 变化后可重新解析；显式 ImageRequest 不被环境改写；
 - URL 意图在 environment scale 无效时进入 deferred，会清空旧展示且不调用 Pipeline，attach 或 scale 有效后才开始 Load；
 - 请求替换立即清空旧图，cancel 保留最后已显示图，reset 清除图片与 Identity，失败不恢复旧图；
 - `playsAnimation` 更新只改变当前 Renderer/Player，不重新调用 Pipeline；

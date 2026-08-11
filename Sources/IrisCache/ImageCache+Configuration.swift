@@ -34,7 +34,8 @@ public extension ImageCache {
     ///
     /// The URL-only resource key adds no decoder, provider, or account scope.
     /// Use this convenience only with a dedicated keyspace, or one in which the
-    /// same URL and output geometry always identify interchangeable final images.
+    /// same URL, pixel target, and display scale always identify interchangeable
+    /// final images.
     convenience init<Store>(
         store: Store
     ) where Store: ImageStoring<ImageCacheKey<String>> {
@@ -59,7 +60,8 @@ private final class ConfiguredImageCacheEndpoint<
     func access(for request: ImageRequest) -> ImageCacheAccess {
         let key = ImageCacheKey(
             resourceKey: keyProvider.key(for: request.url),
-            outputGeometry: request.outputGeometry
+            pixelTarget: request.pixelTarget,
+            displayScale: request.displayScale
         )
 
         return ImageCacheAccess(

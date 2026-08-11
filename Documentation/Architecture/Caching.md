@@ -39,7 +39,7 @@ public protocol ImageDataStoring<Key>: Sendable {
 }
 ```
 
-Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量、I/O 与细粒度观测，但不认识 `ImageRequest` 或 output geometry。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
+Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量、I/O 与细粒度观测，但不认识 `ImageRequest`、pixel target 或 display scale。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
@@ -79,7 +79,7 @@ flowchart LR
     end
 
     subgraph ImageEndpoint["ImageCache endpoint"]
-        ImageKey["Key Provider + Output Geometry"]
+        ImageKey["Key Provider + Pixel Target + Display Scale"]
         ImageStore["ImageStoring<br/>PlatformImage"]
         ImageKey --> ImageStore
     end
@@ -104,14 +104,16 @@ Pipeline 强持有可选 Cache facade，但不拥有它们的全局生命周期�
 ```text
 ImageCacheKey<ResourceKey>
 = ResourceKey
-+ ImageOutputGeometry
++ pixelTarget
++ displayScale
 + future ordered Processor identities
 ```
 
-- Memory Key 只需进程内稳定的 `Hashable & Sendable`；不持久化 `hashValue`。
-- 持久 Store 的稳定编码与物理文件名属于 backend。默认文件实现可用 SHA-256 生成文件名，但 SHA-256 不是资源身份本身。
+- Memory-only 组合中的 Resource Key 只需在 configured cache 生命周期内保持稳定的值语义。
+- 与持久 Store 组合时，Key Provider 必须让同一领域输入跨进程产生相同的 Resource Key 值；进程 UUID、`ObjectIdentifier`、临时 Work Identity 等进程内身份不满足这项合同。
+- 持久 Store 负责把完整 Key 稳定编码为 backend 的物理位置，不得持久化 `hashValue`。默认文件实现可以对稳定编码后的 bytes 使用 SHA-256 生成文件名，但 SHA-256 不是资源身份本身。
 - 默认 Key Provider 使用完整最终 URL，保留 path、query 与 CDN 尺寸参数。
-- Image Cache 总由 Iris 追加 target/displayScale 对应的 output geometry；Data Cache Key 不包含这些输出语义。
+- Image Cache 总由 Iris 追加已规范化的 pixel target 与 display scale；Data Cache Key 不包含这些输出语义。
 - Cache access identity 保留 endpoint scope、具体 Key 类型和值相等性，但不持久，也不充当物理 Key。
 - Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder、Processor 或 Provider / 账号 / 资源 scope 兼容。
 - Data Cache Key 只在所属 encoded-resource compatibility domain 内有意义；它不会自动包含 Provider 的账号、认证或 Header scope。
@@ -123,20 +125,22 @@ Cached Image Load
 └── CachedImageLoadWorkIdentity
     = ImageDataCacheAccessIdentity
     + ImageCacheAccessIdentity?
-    + ImageOutputGeometry
+    + pixelTarget
+    + displayScale
 
 Network-capable Image Load
 └── NetworkImageLoadWorkIdentity
     = ImageNetworkRequestIdentity
     + ImageDataCacheAccessIdentity?
     + ImageCacheAccessIdentity?
-    + ImageOutputGeometry
+    + pixelTarget
+    + displayScale
 
 Network
 └── ImageNetworkRequestIdentity
 
 Decode
-└── EncodedDataWorkIdentity + ImageOutputGeometry
+└── EncodedDataWorkIdentity + pixelTarget + displayScale
 ```
 
 Cache Key/access identity 不能单独授权 Network 或 Decode 合并。Network 只信任 Provider 给出的 Request Identity；Decode 只信任某次不可变 Data snapshot 创建的 `EncodedDataWorkIdentity`。Data Store 的每次独立命中都生成新 snapshot token，相同 Cache-only Work 的 Consumer 才共享该 token。
@@ -171,7 +175,7 @@ flowchart TD
     Admission -- "animated" --> Return
 ```
 
-没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + output geometry。不建立独立 Data Read WorkPool：不同 geometry 的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
+没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale。不建立独立 Data Read WorkPool：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
 
 ## 错误与取消
 

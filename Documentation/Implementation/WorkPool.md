@@ -214,13 +214,13 @@ Pipeline 使用两个外层 Load Pool：
 - `CachedImageLoadWorkIdentity` 协调完整 Cache-only Load，Output 是 `CacheLookup<ImageContainer>`；
 - `NetworkImageLoadWorkIdentity` 在 Provider 准备出 Network Identity 后协调完整回源 Load，Output 是 `ImageContainer`。
 
-两者拆分是领域所有权，不是 Work Pool 的特殊功能：Cache-only miss 之前尚没有 Provider Identity，Work Pool 不能自行猜测两种 Key 是否等价。没有对应 Cache 时 Pipeline 不创建空 Work；Network-capable Identity 可以退化为 Network Identity + output geometry。
+两者拆分是领域所有权，不是 Work Pool 的特殊功能：Cache-only miss 之前尚没有 Provider Identity，Work Pool 不能自行猜测两种 Key 是否等价。没有对应 Cache 时 Pipeline 不创建空 Work；Network-capable Identity 可以退化为 Network Identity + pixel target + display scale。
 
 Network 负责生成不可空的 `ImageNetworkRequestIdentity`，并始终使用 Network Work Pool。稳定相等的 Identity 共享 Entry；`.unique()` 为一次请求建立不会与其他请求相等的短生命周期 Entry。
 
 Network Work Pool 的 Output 是 `EncodedImageData`。新 Entry 的 operation 在成功后生成一次 `EncodedDataWorkIdentity`，把它与响应 bytes 绑定，再由 Pool 将同一输出分发给全部 Consumer。这个细节保证共享一次网络工作的 Consumer 能继续共享 Decode Work；Work Pool 自己仍不理解或生成该领域 Identity。
 
-Pipeline 使用 encoded snapshot、target 与 displayScale 生成 `DecodeWorkIdentity`。Decode 使用自己的 Work Pool，不复用 `ImageNetworkRequestIdentity`。
+Pipeline 使用 encoded snapshot、pixelTarget 与 displayScale 生成 `DecodeWorkIdentity`。Decode 使用自己的 Work Pool，不复用 `ImageNetworkRequestIdentity`。
 
 Work Pool 完成即移除 Entry，不保留终态。Pipeline 在外层 Load operation 内组合 Network 与 Decode Subscription；因此不依赖跨阶段 Consumer 的恢复顺序，也不需要在中间值上附着终态表。顺序请求的结果复用属于 Cache endpoint，不属于 Work Pool。
 

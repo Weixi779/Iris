@@ -16,7 +16,7 @@ final class NetworkImageLoader: ObservableObject {
 
     private(set) var requestedIdentity: PresentationLoadIdentity?
     private(set) var lastError: (any Error)?
-    private(set) var resolutionError: ImageRequestError?
+    private(set) var resolutionError: PresentationRequestError?
 
     private var loadToken: PresentationLoadToken?
 
@@ -112,7 +112,7 @@ final class NetworkImageLoader: ObservableObject {
         state = .deferred
     }
 
-    private func failResolution(with error: ImageRequestError) {
+    private func failResolution(with error: PresentationRequestError) {
         loadToken = nil
         requestedIdentity = nil
         lastError = error

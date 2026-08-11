@@ -308,7 +308,7 @@ private struct PresentationDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) -> ImageContainer? {
         ImageContainer(image: image, animation: .poster)

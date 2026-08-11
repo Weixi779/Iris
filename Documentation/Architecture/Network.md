@@ -146,10 +146,11 @@ NetworkImageLoadWorkIdentity
 = ImageNetworkRequestIdentity
 + ImageDataCacheAccessIdentity?
 + ImageCacheAccessIdentity?
-+ output geometry
++ pixelTarget
++ displayScale
 ```
 
-Cache access 决定这次完整 Load 可以读取和回写的逻辑 keyspace；相同 Request Identity 与 geometry、不同 Cache access 只能共享内层 Network Work，不能合并整条 Decode/回写链路。未配置对应 Cache 时省略该 access；两类 Cache 都未配置时才退化为 Request Identity + output geometry。内层 Network Work 始终只使用 Request Identity，因此不同 target/scale 仍可共享相同 encoded response。
+Cache access 决定这次完整 Load 可以读取和回写的逻辑 keyspace；相同 Request Identity、pixel target 与 display scale，但 Cache access 不同的 Load 只能共享内层 Network Work，不能合并整条 Decode/回写链路。未配置对应 Cache 时省略该 access；两类 Cache 都未配置时才退化为 Request Identity + pixel target + display scale。内层 Network Work 始终只使用 Request Identity，因此不同 pixel target/scale 仍可共享相同 encoded response。
 
 ## 错误边界
 

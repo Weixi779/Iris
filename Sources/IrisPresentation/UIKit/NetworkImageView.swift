@@ -106,7 +106,7 @@ public final class NetworkImageView: UIView {
         resolveURLIntentIfNeeded(clearWhenDetached: true)
     }
 
-    /// Loads an already-resolved image request without rewriting its geometry.
+    /// Loads an already-resolved request without rewriting its pixel target or scale.
     public func setImage(_ request: ImageRequest?) {
         guard let request else {
             reset()

@@ -20,7 +20,7 @@ struct ImageDecoderTests {
     func unsupportedData() async throws {
         let result = try await ImageDecoder().decode(
             Data("not-an-image".utf8),
-            target: nil,
+            pixelTarget: nil,
             displayScale: 1
         )
 
@@ -34,7 +34,7 @@ struct ImageDecoderTests {
         do {
             _ = try await ImageDecoder().decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 1
             )
             Issue.record("Expected corrupted data")
@@ -47,7 +47,7 @@ struct ImageDecoderTests {
     func originalSize() async throws {
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 8, height: 4))
@@ -64,7 +64,7 @@ struct ImageDecoderTests {
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 2
             )
         )
@@ -83,7 +83,7 @@ struct ImageDecoderTests {
     func multiPageTIFF() async throws {
         let data = try TestImageFactory.multiPageTIFF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
 
         if case .poster = container.animation {
@@ -106,13 +106,13 @@ struct ImageDecoderTests {
         )
     }
 
-    @Test("Target downsampling preserves aspect ratio and platform scale")
+    @Test("Pixel-target downsampling preserves aspect ratio and platform scale")
     func sizeDownsample() async throws {
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
-                target: CGSize(width: 1, height: 1),
+                pixelTarget: PixelSize(width: 2, height: 2),
                 displayScale: 2
             )
         )
@@ -121,13 +121,13 @@ struct ImageDecoderTests {
         #expect(TestImageFactory.logicalSize(of: container.image) == CGSize(width: 1, height: 0.5))
     }
 
-    @Test("A target does not upscale")
+    @Test("A pixel target does not upscale")
     func noUpscale() async throws {
         let data = try TestImageFactory.encodedImage(width: 4, height: 2)
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
-                target: CGSize(width: 100, height: 100),
+                pixelTarget: PixelSize(width: 200, height: 200),
                 displayScale: 2
             )
         )
@@ -145,13 +145,13 @@ struct ImageDecoderTests {
             orientation: 6
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 2, height: 4))
     }
 
-    @Test("Orientation is resolved before a non-square target")
+    @Test("Orientation is resolved before a non-square pixel target")
     func orientedSize() async throws {
         let data = try TestImageFactory.encodedImage(
             width: 6,
@@ -162,7 +162,7 @@ struct ImageDecoderTests {
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
-                target: CGSize(width: 2, height: 3),
+                pixelTarget: PixelSize(width: 2, height: 3),
                 displayScale: 1
             )
         )
@@ -178,13 +178,13 @@ struct ImageDecoderTests {
 
         _ = try await ImageDecoder(configuration: accepted).decode(
             data,
-            target: nil,
+            pixelTarget: nil,
             displayScale: 1
         )
         do {
             _ = try await ImageDecoder(configuration: rejected).decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 1
             )
             Issue.record("Expected pixel admission rejection")
@@ -208,7 +208,7 @@ struct ImageDecoderTests {
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 3
             )
         )
@@ -223,27 +223,20 @@ struct ImageDecoderTests {
         )
     }
 
-    @Test("Direct decoder calls reject invalid output geometry")
-    func invalidOutputGeometry() async throws {
+    @Test("Direct decoder calls reject an invalid display scale")
+    func invalidDisplayScale() async throws {
         let data = try TestImageFactory.encodedImage(width: 1, height: 1)
 
-        await #expect(throws: ImageDecodingError.invalidTargetSize) {
-            _ = try await ImageDecoder().decode(
-                data,
-                target: CGSize(width: 0, height: 1),
-                displayScale: 1
-            )
-        }
         await #expect(throws: ImageDecodingError.invalidDisplayScale) {
             _ = try await ImageDecoder().decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: .nan
             )
         }
     }
 
-    @Test("A large source with a safe size is admitted by output size")
+    @Test("A large source with a safe pixel target is admitted by output size")
     func sizeAdmission() async throws {
         let data = try TestImageFactory.encodedImage(width: 16, height: 8)
         let configuration = try ImageDecoderConfiguration(
@@ -252,7 +245,7 @@ struct ImageDecoderTests {
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
-                target: CGSize(width: 4, height: 2),
+                pixelTarget: PixelSize(width: 4, height: 2),
                 displayScale: 1
             )
         )
@@ -295,16 +288,11 @@ struct ImageDecoderTests {
 
     @Test("Output validation allows a safe undersized image")
     func undersizedOutput() throws {
-        let target = try #require(
-            ImageOutputGeometry(
-                target: CGSize(width: 10, height: 5),
-                displayScale: 1
-            ).pixelTarget
-        )
+        let pixelTarget = PixelSize(validWidth: 10, height: 5)
         try validateDecodedImageSize(
             PixelSize(validWidth: 4, height: 2),
             maximumDimension: 10,
-            target: target,
+            pixelTarget: pixelTarget,
             configuration: .default
         )
     }
@@ -321,25 +309,20 @@ struct ImageDecoderTests {
             try validateDecodedImageSize(
                 actual,
                 maximumDimension: 10,
-                target: nil,
+                pixelTarget: nil,
                 configuration: .default
             )
         }
     }
 
-    @Test("Output validation preserves the target narrow-axis bound")
+    @Test("Output validation preserves the pixel target narrow-axis bound")
     func sizeNarrowAxis() throws {
-        let target = try #require(
-            ImageOutputGeometry(
-                target: CGSize(width: 10, height: 4),
-                displayScale: 1
-            ).pixelTarget
-        )
+        let pixelTarget = PixelSize(validWidth: 10, height: 4)
         #expect(throws: ImageDecodingError.unexpectedOutputDimensions) {
             try validateDecodedImageSize(
                 PixelSize(validWidth: 5, height: 5),
                 maximumDimension: 10,
-                target: target,
+                pixelTarget: pixelTarget,
                 configuration: .default
             )
         }
@@ -355,7 +338,7 @@ struct IrisAnimationTests {
             rawLoopCount: 0
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
 
@@ -377,13 +360,13 @@ struct IrisAnimationTests {
         #expect(secondPixel.blue > secondPixel.red)
     }
 
-    @Test("GIF poster and lazy frames retain scale without a target")
+    @Test("GIF poster and lazy frames retain scale without a pixel target")
     func originalSizeDisplayScale() async throws {
         let data = try TestImageFactory.animatedGIF(width: 6, height: 3)
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 3
             )
         )
@@ -424,7 +407,7 @@ struct IrisAnimationTests {
     ) async throws {
         let data = try TestImageFactory.animatedGIF(rawLoopCount: rawLoopCount)
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
 
@@ -435,7 +418,7 @@ struct IrisAnimationTests {
     func independentSessions() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
         let firstSession = source.makeSession()
@@ -457,7 +440,7 @@ struct IrisAnimationTests {
             durations: [0.05, 0.2]
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let session = try animatedSource(container.animation).makeSession()
 
@@ -475,7 +458,7 @@ struct IrisAnimationTests {
     func overlappingFramesOnOneSession() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
         let session = source.makeSession()
@@ -494,7 +477,7 @@ struct IrisAnimationTests {
     func detachedFrameLifetime() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
         var session: (any ImageAnimationSession)? = source.makeSession()
@@ -505,8 +488,8 @@ struct IrisAnimationTests {
         #expect(pixel.blue > pixel.red)
     }
 
-    @Test("GIF poster and frames share target, scale, and pixel admission")
-    func targetAndAdmission() async throws {
+    @Test("GIF poster and frames share pixel target, scale, and admission")
+    func pixelTargetAndAdmission() async throws {
         let data = try TestImageFactory.animatedGIF(width: 8, height: 4)
         let configuration = try ImageDecoderConfiguration(
             maximumOutputPixelCount: 8
@@ -514,7 +497,7 @@ struct IrisAnimationTests {
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
-                target: CGSize(width: 2, height: 2),
+                pixelTarget: PixelSize(width: 4, height: 4),
                 displayScale: 2
             )
         )
@@ -547,7 +530,7 @@ struct IrisAnimationTests {
 
         _ = try await ImageDecoder(configuration: acceptedConfiguration).decode(
             accepted,
-            target: nil,
+            pixelTarget: nil,
             displayScale: 1
         )
         await #expect(
@@ -558,7 +541,7 @@ struct IrisAnimationTests {
         ) {
             _ = try await ImageDecoder(configuration: rejectedConfiguration).decode(
                 rejected,
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 1
             )
         }
@@ -586,7 +569,7 @@ struct IrisAnimationTests {
         do {
             _ = try await ImageDecoder(configuration: configuration).decode(
                 Data(bytes),
-                target: nil,
+                pixelTarget: nil,
                 displayScale: 1
             )
             Issue.record("Expected logical canvas admission rejection")
@@ -604,7 +587,7 @@ struct IrisAnimationTests {
     func invalidIndex() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, target: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
         )
         let source = try animatedSource(container.animation)
 

@@ -159,7 +159,7 @@ struct NetworkImageViewTests {
         #expect(await provider.requestCount == 2)
     }
 
-    @Test("The URL convenience resolves target geometry from view traits")
+    @Test("The URL convenience resolves a point target from view traits")
     func urlConvenienceResolvesDisplayScale() async throws {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
@@ -183,7 +183,11 @@ struct NetworkImageViewTests {
         _ = await renderer.nextDisplay()
 
         let input = try #require(await decoder.lastInput)
-        #expect(input.target == target)
+        let expectedPixelTarget = try PixelSize(
+            width: UInt64((target.width * expectedScale).rounded(.up)),
+            height: UInt64((target.height * expectedScale).rounded(.up))
+        )
+        #expect(input.pixelTarget == expectedPixelTarget)
         #expect(input.displayScale == expectedScale)
     }
 
@@ -448,7 +452,7 @@ private struct BytePresentationDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) -> ImageContainer? {
         guard let byte = data.first else { return nil }
@@ -458,7 +462,7 @@ private struct BytePresentationDecoder: ImageDecoding {
 
 private actor RecordingPresentationDecoder: ImageDecoding {
     struct Input: Equatable, Sendable {
-        let target: CGSize?
+        let pixelTarget: PixelSize?
         let displayScale: CGFloat
     }
 
@@ -471,10 +475,13 @@ private actor RecordingPresentationDecoder: ImageDecoding {
 
     func decode(
         _ data: Data,
-        target: CGSize?,
+        pixelTarget: PixelSize?,
         displayScale: CGFloat
     ) -> ImageContainer? {
-        lastInput = Input(target: target, displayScale: displayScale)
+        lastInput = Input(
+            pixelTarget: pixelTarget,
+            displayScale: displayScale
+        )
         return container
     }
 }
