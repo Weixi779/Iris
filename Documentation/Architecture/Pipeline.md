@@ -78,10 +78,11 @@ Decoder 数组是完整配置：传入自定义数组时不隐式追加默认 De
 ```text
 image(for: ImageRequest)
 → cancellation check
-→ resolve immutable Image/Data cache access once
+→ resolve immutable Image Cache access if configured
 → Image Cache fast lookup
   → hit: rebuild .poster ImageContainer
-  → miss: Cached Image Load WorkPool, when Data Cache exists
+  → miss: resolve immutable Data Cache access once, when configured
+    → Cached Image Load WorkPool
     → Image Cache recheck
     → Data Store lookup
     → hit: create one EncodedDataWorkIdentity → Decode WorkPool
@@ -97,7 +98,7 @@ image(for: ImageRequest)
 → ImageContainer
 ```
 
-每个公开 Load 只让 Key Provider 生成一次 Key，后续 fast lookup、Work 内重查、回写和 Work Identity 都使用同一份 access snapshot。Cache-only 命中发生在 Provider preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Provider 生成的 Network Identity 能重新授权网络合并。
+每个公开 Load 最多让 Image Key Provider 在 fast lookup 前生成一次 Key；只有 Image miss 后才让 Data Key Provider 最多生成一次 Key。两类 access snapshot 各自在后续 Work 内重查、读写和 Work Identity 中复用。Cache-only 命中发生在 Provider preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Provider 生成的 Network Identity 能重新授权网络合并。
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 

@@ -59,11 +59,12 @@ public final class ImagePipeline: Sendable {
             try Task.checkCancellation()
 
             let imageCacheAccess = imageCache?.access(for: request)
-            let dataCacheAccess = dataCache?.access(for: request.url)
 
             if let image = try cachedImage(using: imageCacheAccess) {
                 return Self.posterContainer(for: image)
             }
+
+            let dataCacheAccess = dataCache?.access(for: request.url)
 
             if let dataCacheAccess {
                 let identity = CachedImageLoadWorkIdentity(

@@ -99,7 +99,7 @@ Pipeline 强持有可选 Cache facade，但不拥有它们的全局生命周期�
 
 ## Key 与 Identity
 
-`CacheKeyProviding<Input, Key>` 同步产生资源 Key。每个公开 Load 只生成一次 Image/Data access snapshot；fast lookup、Work 内重查、回写与外层 Work Identity 全部使用同一份 snapshot。
+`CacheKeyProviding<Input, Key>` 同步产生资源 Key。每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 且配置了 Data Cache 时，才生成一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写与外层 Work Identity。
 
 ```text
 ImageCacheKey<ResourceKey>
@@ -149,12 +149,13 @@ Cache Key/access identity 不能单独授权 Network 或 Decode 合并。Network
 
 ```mermaid
 flowchart TD
-    Start["image(for: ImageRequest)"] --> Access["Resolve immutable cache access once"]
-    Access --> Fast{"Image Cache fast hit?"}
+    Start["image(for: ImageRequest)"] --> ImageAccess["Resolve Image Cache access if configured"]
+    ImageAccess --> Fast{"Image Cache fast hit?"}
     Fast -- "yes" --> Poster["Rebuild .poster container"] --> Return["Return"]
     Fast -- "no" --> HasData{"Data Cache configured?"}
 
-    HasData -- "yes" --> CachedPool["Cached Image Load Pool"]
+    HasData -- "yes" --> DataAccess["Resolve Data Cache access once"]
+    DataAccess --> CachedPool["Cached Image Load Pool"]
     CachedPool --> Recheck{"Image Cache recheck hit?"}
     Recheck -- "yes" --> Poster
     Recheck -- "no" --> Read["await Data Store lookup"]

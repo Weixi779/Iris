@@ -81,7 +81,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - `ImageStoring` 的 Value 合同只允许静态图片。`ImageCache` 在 endpoint 边界拒绝系统平台能够识别的动态图写入，并把动态读取视为 miss；无法通用探测的自定义 `PlatformImage` 子类或 opaque representation 仍由 Store conformer 保证静态语义。
 - 一级图片缓存命中只可能代表确定的静态最终结果，因此 Pipeline 可以安全地将其重建为 `ImageContainer(image: cachedImage, animation: .poster)`。
 - 动态图片的原始 encoded data 可以正常写入二级数据缓存；后续请求从数据重新解码 `image` 与动画信息。
-- 每个公开 Load 只生成一次 Cache Key/access snapshot；同一份 snapshot 贯穿 fast lookup、Work 内重查、回写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
+- 每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 后才生成至多一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
 - 存储观测至少应能回答命中、未命中、写入、淘汰、拒绝和 IO 成本；最终事件模型尚未确定。
 
 Latte 可以继续独立发展。`Iris` 当前不计划强制依赖 Latte；未来可以通过 `IrisCache` 中的适配层或独立集成模块接入，而不让两个项目相互锁死。

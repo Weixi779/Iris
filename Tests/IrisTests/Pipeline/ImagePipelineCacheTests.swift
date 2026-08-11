@@ -54,6 +54,35 @@ struct ImagePipelineCacheTests {
         #expect(await decoder.decodeCount == 0)
     }
 
+    @Test("An Image hit does not prepare a Data Cache access")
+    func imageHitDoesNotResolveDataCacheKey() async throws {
+        let image = try TestImageFactory.platformImage()
+        let imageCache = ImageCache(
+            keyProvider: StringCacheKeyProvider(),
+            store: CacheImageStore()
+        )
+        let dataKeyProbe = CacheKeyProviderProbe()
+        let dataCache = ImageDataCache(
+            keyProvider: SequencedCacheKeyProvider(probe: dataKeyProbe),
+            store: CacheDataStore<Int>(data: Data([0x01]))
+        )
+        let request = try cacheRequest()
+        imageCache.insert(image, for: request)
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x02])),
+            decoders: [
+                CacheDecoder(outcome: .container(try posterContainer())),
+            ],
+            imageCache: imageCache,
+            dataCache: dataCache
+        )
+
+        let container = try await pipeline.image(for: request)
+
+        #expect(container.image === image)
+        #expect(dataKeyProbe.callCount == 0)
+    }
+
     @Test("Equal Data hits share one read and one Decode")
     func equalDataHitsShareReadAndDecode() async throws {
         let keyCompared = CacheSignal()
