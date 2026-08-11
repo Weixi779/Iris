@@ -95,7 +95,7 @@ private struct AnimatedNetworkImageContent: View {
                     model.tick()
                 }
         }
-        .task(id: playsAnimation) {
+        .networkImageOnChange(of: playsAnimation) { _ in
             updatePlayback()
         }
         .onAppear {
