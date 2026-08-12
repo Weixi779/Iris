@@ -56,9 +56,7 @@ public final class NetworkImageView: UIView {
         super.init(frame: .zero)
 
         setupUI()
-        observeSceneLifecycle()
         observeDisplayScale()
-        updatePresentationActivity()
     }
 
     @available(*, unavailable)
@@ -66,16 +64,11 @@ public final class NetworkImageView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    isolated deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
             resolveURLIntentIfNeeded()
         }
-        updatePresentationActivity()
     }
 
     @available(iOS, deprecated: 17.0)
@@ -139,22 +132,6 @@ public final class NetworkImageView: UIView {
         ])
     }
 
-    private func observeSceneLifecycle() {
-        let center = NotificationCenter.default
-        center.addObserver(
-            self,
-            selector: #selector(sceneDidActivate(_:)),
-            name: UIScene.didActivateNotification,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(sceneWillDeactivate(_:)),
-            name: UIScene.willDeactivateNotification,
-            object: nil
-        )
-    }
-
     private func observeDisplayScale() {
         if #available(iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
             registerForTraitChanges([UITraitDisplayScale.self]) {
@@ -191,37 +168,5 @@ public final class NetworkImageView: UIView {
         }
     }
 
-    @objc
-    private func sceneDidActivate(_ notification: Notification) {
-        updatePresentationActivity(
-            for: notification,
-            isActive: true
-        )
-    }
-
-    @objc
-    private func sceneWillDeactivate(_ notification: Notification) {
-        updatePresentationActivity(
-            for: notification,
-            isActive: false
-        )
-    }
-
-    private func updatePresentationActivity(
-        for notification: Notification,
-        isActive: Bool
-    ) {
-        guard let scene = notification.object as? UIScene,
-              scene === window?.windowScene
-        else {
-            return
-        }
-        binding.setActive(isActive)
-    }
-
-    private func updatePresentationActivity() {
-        let isActive = window?.windowScene?.activationState == .foregroundActive
-        binding.setActive(isActive)
-    }
 }
 #endif

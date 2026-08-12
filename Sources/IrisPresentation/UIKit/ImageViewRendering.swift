@@ -23,9 +23,6 @@ public protocol ImageViewRendering: AnyObject {
 
     /// Stops presentation work and clears the currently presented image.
     func reset()
-
-    /// Updates whether the host can actively present animated content.
-    func setActive(_ isActive: Bool)
 }
 
 @MainActor
@@ -43,7 +40,5 @@ final class StaticImageViewRenderer: ImageViewRendering {
     func reset() {
         imageView.image = nil
     }
-
-    func setActive(_ isActive: Bool) {}
 }
 #endif

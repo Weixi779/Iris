@@ -8,7 +8,7 @@
 
 `Iris` 拥有 Pipeline 可直接消费的 `ImageCache` / `ImageDataCache` facade、package-only endpoint port/access identity，以及静态图片准入。`IrisCache` 单向依赖 `Iris`，拥有 `CacheKeyProviding`、`ImageStoring`、`ImageDataStoring`、`ImageCacheKey`、URL Key Provider 与 configured endpoint construction；默认 Memory/Disk Store、稳定物理 Key 和淘汰策略也归 `IrisCache`。
 
-`IrisPresentation` 不依赖 `IrisCache`。组合者用 `IrisCache` 的构造 API 得到 facade，把它们注入 `ImagePipeline`，展示层只接收配置完成的 Pipeline。
+`IrisPresentation` 与 `IrisAnimation` 都不依赖 `IrisCache`。组合者用 `IrisCache` 的构造 API 得到 facade，把它们注入 `ImagePipeline`；`IrisPresentation` 只接收配置完成的 Pipeline，`IrisAnimation` 再通过 Presentation Renderer 边界可选接管动画播放。
 
 ## 存储与 Cache endpoint
 

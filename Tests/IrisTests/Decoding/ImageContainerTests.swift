@@ -7,6 +7,7 @@
 
 import Foundation
 @testable import Iris
+import IrisTestSupport
 import Testing
 
 @Suite("Image container domain")

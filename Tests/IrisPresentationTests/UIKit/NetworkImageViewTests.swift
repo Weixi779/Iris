@@ -1,6 +1,6 @@
 //
 //  NetworkImageViewTests.swift
-//  IrisTests
+//  IrisPresentationTests
 //
 //  Created by weixi on 2026/8/10.
 //
@@ -9,6 +9,7 @@
 import Foundation
 import Iris
 @testable import IrisPresentation
+import IrisTestSupport
 import Testing
 import UIKit
 
@@ -243,7 +244,7 @@ struct NetworkImageViewTests {
         #expect(await provider.requestCount == 1)
     }
 
-    @Test("Detaching pauses presentation without clearing a loaded image")
+    @Test("Detaching preserves a loaded image")
     func detachPreservesLoadedImage() async throws {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
@@ -270,7 +271,6 @@ struct NetworkImageViewTests {
 
         #expect(renderer.displayedImage === image)
         #expect(renderer.resetCount == resetCount)
-        #expect(!renderer.isActive)
     }
 
     @Test("Reset clears the displayed image and request identity")
@@ -324,8 +324,6 @@ private final class RecordingImageViewRenderer: ImageViewRendering {
     private(set) var displayedContainers: [ImageContainer] = []
     private(set) var displayedImage: PlatformImage?
     private(set) var resetCount = 0
-    private(set) var isActive = false
-
     private var pendingContainers: [ImageContainer] = []
     private var displayContinuation: CheckedContinuation<ImageContainer, Never>?
 
@@ -343,10 +341,6 @@ private final class RecordingImageViewRenderer: ImageViewRendering {
     func reset() {
         resetCount += 1
         displayedImage = nil
-    }
-
-    func setActive(_ isActive: Bool) {
-        self.isActive = isActive
     }
 
     func nextDisplay() async -> ImageContainer {

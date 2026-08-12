@@ -30,6 +30,10 @@ let package = Package(
             name: "IrisPresentation",
             targets: ["IrisPresentation"]
         ),
+        .library(
+            name: "IrisAnimation",
+            targets: ["IrisAnimation"]
+        ),
     ],
     targets: [
         .target(name: "Iris"),
@@ -41,9 +45,35 @@ let package = Package(
             name: "IrisPresentation",
             dependencies: ["Iris"]
         ),
+        .target(
+            name: "IrisAnimation",
+            dependencies: ["Iris", "IrisPresentation"]
+        ),
+        .target(
+            name: "IrisTestSupport",
+            dependencies: ["Iris"],
+            path: "Tests/IrisTestSupport"
+        ),
         .testTarget(
             name: "IrisTests",
-            dependencies: ["Iris", "IrisCache", "IrisPresentation"]
+            dependencies: ["Iris", "IrisTestSupport"]
+        ),
+        .testTarget(
+            name: "IrisCacheTests",
+            dependencies: ["Iris", "IrisCache", "IrisTestSupport"]
+        ),
+        .testTarget(
+            name: "IrisPresentationTests",
+            dependencies: ["Iris", "IrisPresentation", "IrisTestSupport"]
+        ),
+        .testTarget(
+            name: "IrisAnimationTests",
+            dependencies: [
+                "Iris",
+                "IrisAnimation",
+                "IrisPresentation",
+                "IrisTestSupport",
+            ]
         ),
     ],
     swiftLanguageModes: [.v6]

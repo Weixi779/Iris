@@ -1,6 +1,6 @@
 //
 //  ImageCacheTests.swift
-//  IrisTests
+//  IrisCacheTests
 //
 //  Created by weixi on 2026/8/9.
 //
@@ -9,6 +9,7 @@ import CoreGraphics
 import Foundation
 @testable import Iris
 @testable import IrisCache
+import IrisTestSupport
 import Testing
 
 #if canImport(UIKit)

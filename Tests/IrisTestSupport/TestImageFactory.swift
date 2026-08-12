@@ -1,6 +1,6 @@
 //
 //  TestImageFactory.swift
-//  IrisTests
+//  IrisTestSupport
 //
 //  Created by weixi on 2026/8/2.
 //
@@ -8,7 +8,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
-@testable import Iris
+import Iris
 import UniformTypeIdentifiers
 
 #if canImport(UIKit)
@@ -17,7 +17,7 @@ import UIKit
 import AppKit
 #endif
 
-enum TestImageFactory {
+package enum TestImageFactory {
     enum Error: Swift.Error {
         case contextCreationFailed
         case imageCreationFailed
@@ -27,7 +27,7 @@ enum TestImageFactory {
         case pixelReadFailed
     }
 
-    static func encodedImage(
+    package static func encodedImage(
         width: Int,
         height: Int,
         type: UTType = .png,
@@ -57,7 +57,7 @@ enum TestImageFactory {
         return data as Data
     }
 
-    static func animatedGIF(
+    package static func animatedGIF(
         width: Int = 4,
         height: Int = 2,
         durations: [TimeInterval] = [0.05, 0.2],
@@ -106,7 +106,10 @@ enum TestImageFactory {
         return data as Data
     }
 
-    static func multiPageTIFF(width: Int = 4, height: Int = 2) throws -> Data {
+    package static func multiPageTIFF(
+        width: Int = 4,
+        height: Int = 2
+    ) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data,
@@ -132,7 +135,10 @@ enum TestImageFactory {
         return data as Data
     }
 
-    static func platformImage(width: Int = 1, height: Int = 1) throws -> PlatformImage {
+    package static func platformImage(
+        width: Int = 1,
+        height: Int = 1
+    ) throws -> PlatformImage {
         let image = try cgImage(width: width, height: height, color: .red)
         #if canImport(UIKit)
         return PlatformImage(cgImage: image, scale: 1, orientation: .up)
@@ -144,16 +150,18 @@ enum TestImageFactory {
         #endif
     }
 
-    static func pixelSize(of image: PlatformImage) throws -> CGSize {
+    package static func pixelSize(of image: PlatformImage) throws -> CGSize {
         let image = try cgImage(of: image)
         return CGSize(width: image.width, height: image.height)
     }
 
-    static func logicalSize(of image: PlatformImage) -> CGSize {
+    package static func logicalSize(of image: PlatformImage) -> CGSize {
         image.size
     }
 
-    static func firstPixel(of image: PlatformImage) throws -> (red: UInt8, blue: UInt8) {
+    package static func firstPixel(
+        of image: PlatformImage
+    ) throws -> (red: UInt8, blue: UInt8) {
         let image = try cgImage(of: image)
         var bytes = [UInt8](repeating: 0, count: 4)
         guard let context = CGContext(
@@ -174,7 +182,7 @@ enum TestImageFactory {
 }
 
 extension TestImageFactory {
-    enum Color {
+    package enum Color {
         case red
         case blue
 
@@ -188,7 +196,11 @@ extension TestImageFactory {
         }
     }
 
-    static func cgImage(width: Int, height: Int, color: Color) throws -> CGImage {
+    package static func cgImage(
+        width: Int,
+        height: Int,
+        color: Color
+    ) throws -> CGImage {
         guard let context = CGContext(
             data: nil,
             width: width,

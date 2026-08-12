@@ -1,6 +1,6 @@
 //
 //  NetworkImageLoaderTests.swift
-//  IrisTests
+//  IrisPresentationTests
 //
 //  Created by weixi on 2026/8/10.
 //
@@ -9,12 +9,13 @@ import CoreGraphics
 import Foundation
 import Iris
 @testable import IrisPresentation
+import IrisTestSupport
 import Testing
 
 @Suite("SwiftUI network image loader", .timeLimit(.minutes(1)))
 @MainActor
 struct NetworkImageLoaderTests {
-    @Test("Public entry points infer static and animated Renderers")
+    @Test("Public entry points infer the static Renderer")
     func publicEntryPoints() throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
@@ -25,15 +26,8 @@ struct NetworkImageLoaderTests {
 
         let urlView = NetworkImage(request.url, pipeline: pipeline)
         let requestView = NetworkImage(request: request, pipeline: pipeline)
-        let animatedView = NetworkImage(
-            request.url,
-            pipeline: pipeline,
-            renderer: AnimatedNetworkImageRenderer()
-        )
-
         _ = urlView
         _ = requestView
-        _ = animatedView
     }
 
     @Test("A newer load token rejects an older late result")
@@ -110,7 +104,7 @@ struct NetworkImageLoaderTests {
         )
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
-        let releaseOldResolution = PresentationTestGate()
+        let releaseOldResolution = TestGate()
 
         let oldResolution = Task { @MainActor in
             await releaseOldResolution.wait()
@@ -209,100 +203,6 @@ struct NetworkImageLoaderTests {
     }
 }
 
-@Suite("SwiftUI animated presentation model")
-@MainActor
-struct NetworkImagePresentationModelTests {
-    @Test("Animated content identity follows image, Source, and prefetch policy")
-    func contentIdentity() throws {
-        let image = try TestImageFactory.platformImage()
-        let firstSource = try AnyImageAnimationSource(
-            PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image)
-            )
-        )
-        let replacementSource = try AnyImageAnimationSource(
-            PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image)
-            )
-        )
-        let firstContainer = ImageContainer(
-            image: image,
-            animation: .animated(firstSource)
-        )
-        let firstCopy = firstContainer
-        let replacement = ImageContainer(
-            image: image,
-            animation: .animated(replacementSource)
-        )
-
-        let identity = AnimatedNetworkImageContentIdentity(
-            container: firstContainer,
-            prefetchByteLimit: 1
-        )
-
-        #expect(
-            identity
-                == AnimatedNetworkImageContentIdentity(
-                    container: firstCopy,
-                    prefetchByteLimit: 1
-                )
-        )
-        #expect(
-            identity
-                != AnimatedNetworkImageContentIdentity(
-                    container: replacement,
-                    prefetchByteLimit: 1
-                )
-        )
-        #expect(
-            identity
-                != AnimatedNetworkImageContentIdentity(
-                    container: firstContainer,
-                    prefetchByteLimit: 2
-                )
-        )
-    }
-
-    @Test("A poster remains immediately available without ticks")
-    func poster() throws {
-        let image = try TestImageFactory.platformImage()
-        let model = NetworkImagePresentationModel(
-            container: ImageContainer(image: image, animation: .poster),
-            prefetchByteLimit: 16 * 1024 * 1024
-        )
-
-        model.updatePlayback(isPlayRequested: true, isActive: true)
-
-        #expect(model.image === image)
-        #expect(!model.requiresTicks)
-    }
-
-    @Test("Animation requires both playback intent and an active scene")
-    func playbackPolicy() async throws {
-        let poster = try TestImageFactory.platformImage()
-        let firstFrame = try TestImageFactory.platformImage(width: 2)
-        let session = PresentationAnimationSession(image: firstFrame)
-        let source = try AnyImageAnimationSource(
-            PresentationAnimationSource(session: session)
-        )
-        let model = NetworkImagePresentationModel(
-            container: ImageContainer(
-                image: poster,
-                animation: .animated(source)
-            ),
-            prefetchByteLimit: 0
-        )
-
-        model.updatePlayback(isPlayRequested: false, isActive: true)
-        #expect(await session.requestedIndices.isEmpty)
-
-        model.updatePlayback(isPlayRequested: true, isActive: true)
-        await session.frameRequested.wait()
-
-        #expect(await session.requestedIndices == [0])
-    }
-}
-
 private struct PresentationDecoder: ImageDecoding {
     let image: PlatformImage
 
@@ -324,8 +224,8 @@ private struct ImmediatePresentationProvider: ImageNetworkProvider {
 }
 
 private actor BlockingPresentationProvider: ImageNetworkProvider {
-    nonisolated let started = PresentationTestGate()
-    nonisolated let release = PresentationTestGate()
+    nonisolated let started = TestGate()
+    nonisolated let release = TestGate()
 
     func request(for url: URL) -> ImageNetworkRequest {
         ImageNetworkRequest(identity: .unique()) { [self] in
@@ -337,8 +237,8 @@ private actor BlockingPresentationProvider: ImageNetworkProvider {
 }
 
 private actor BlockingFirstPresentationProvider: ImageNetworkProvider {
-    nonisolated let started = PresentationTestGate()
-    nonisolated let release = PresentationTestGate()
+    nonisolated let started = TestGate()
+    nonisolated let release = TestGate()
 
     private(set) var responseCount = 0
 
@@ -378,57 +278,4 @@ private actor FailingOncePresentationProvider: ImageNetworkProvider {
 
 private enum PresentationProviderError: Error {
     case expectedFailure
-}
-
-private struct PresentationAnimationSource: ImageAnimationSource {
-    let frameDurations: [Duration] = [.seconds(1), .seconds(1)]
-    let repetition = ImageAnimationRepetition.infinite
-    let session: PresentationAnimationSession
-
-    func makeSession() -> any ImageAnimationSession {
-        session
-    }
-}
-
-private actor PresentationAnimationSession: ImageAnimationSession {
-    nonisolated let frameRequested = PresentationTestGate()
-
-    private let image: PlatformImage
-    private(set) var requestedIndices: [Int] = []
-
-    init(image: PlatformImage) {
-        self.image = image
-    }
-
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
-        requestedIndices.append(index)
-        await frameRequested.open()
-        return ImageAnimationFrame(image: image)
-    }
-}
-
-private actor PresentationTestGate {
-    private var isOpen = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    func open() {
-        guard !isOpen else { return }
-        isOpen = true
-        let waiters = waiters
-        self.waiters.removeAll()
-        for waiter in waiters {
-            waiter.resume()
-        }
-    }
-
-    func wait() async {
-        guard !isOpen else { return }
-        await withCheckedContinuation { continuation in
-            if isOpen {
-                continuation.resume()
-            } else {
-                waiters.append(continuation)
-            }
-        }
-    }
 }

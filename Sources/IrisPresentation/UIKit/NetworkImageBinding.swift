@@ -91,10 +91,6 @@ final class NetworkImageBinding {
         renderer.reset()
     }
 
-    func setActive(_ isActive: Bool) {
-        renderer.setActive(isActive)
-    }
-
     private func startLoad(
         for request: ImageRequest,
         identity: PresentationLoadIdentity

@@ -2,9 +2,9 @@
 
 > 状态：Pipeline 与 `ImageRequest(url:)` 原图 `@1x` convenience 已落地。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation / Animation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
-`ImagePipeline` 位于无 UI 的 `Iris` target。`IrisCache` 与 `IrisPresentation` 都单向依赖 `Iris`，彼此不依赖：前者构造可注入的 Cache facade，后者消费配置完成的 Pipeline。
+`ImagePipeline` 位于无 UI 的 `Iris` target。`IrisCache` 与 `IrisPresentation` 都单向依赖 `Iris`，彼此不依赖：前者构造可注入的 Cache facade，后者消费配置完成的 Pipeline 并提供通用静态展示。可选的 `IrisAnimation` 同时依赖 `Iris` 与 `IrisPresentation`，只在结果交付后接管动画播放，不参与 Pipeline Work。
 
 ## 公共入口
 

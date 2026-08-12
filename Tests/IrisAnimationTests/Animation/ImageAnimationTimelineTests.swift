@@ -1,12 +1,12 @@
 //
 //  ImageAnimationTimelineTests.swift
-//  IrisTests
+//  IrisAnimationTests
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import Iris
-@testable import IrisPresentation
+@testable import IrisAnimation
 import Testing
 
 @Suite("Image animation timeline")

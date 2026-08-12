@@ -8,6 +8,7 @@
 import CoreGraphics
 import Foundation
 @testable import Iris
+import IrisTestSupport
 import Testing
 import UniformTypeIdentifiers
 
@@ -339,8 +340,8 @@ struct ImageDecoderTests {
     }
 }
 
-@Suite("Iris animation", .serialized)
-struct IrisAnimationTests {
+@Suite("GIF animation decoding", .serialized)
+struct GIFAnimationDecodingTests {
     @Test("GIF produces an animated source with decoded frames")
     func animatedContainer() async throws {
         let data = try TestImageFactory.animatedGIF(

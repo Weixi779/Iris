@@ -1,11 +1,12 @@
 //
 //  AnimatedNetworkImageRenderer.swift
-//  IrisPresentation
+//  IrisAnimation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 import Iris
+import IrisPresentation
 import SwiftUI
 
 /// A SwiftUI Renderer that plays animated Containers when active.

@@ -1,6 +1,6 @@
 //
 //  ImagePipelineCacheTests.swift
-//  IrisTests
+//  IrisCacheTests
 //
 //  Created by weixi on 2026/8/9.
 //
@@ -9,6 +9,7 @@ import CoreGraphics
 import Foundation
 @testable import Iris
 import IrisCache
+import IrisTestSupport
 import Testing
 
 @Suite("Image pipeline caching", .timeLimit(.minutes(1)))

@@ -15,19 +15,24 @@ Iris 希望成为一个面向 Swift 6.2 及以后版本的现代网络图片库�
 
 ## Target 边界
 
-Iris 按运行职责拆成三个 SwiftPM target；这不是源码目录的机械映射：
+Iris 按运行职责拆成四个产品 SwiftPM target；这不是源码目录的机械映射：
 
 ```mermaid
 flowchart BT
     Cache["IrisCache"] --> Core["Iris"]
     Presentation["IrisPresentation"] --> Core
+    Animation["IrisAnimation"] --> Core
+    Animation --> Presentation
 ```
 
-- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container 与 Platform Image 集中在 `Sources/Iris/Domain/`；Network、Decoding、Pipeline 与 WorkPool 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
+- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 WorkPool 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
 - `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并承载后续默认 Memory/Disk Store、稳定物理 Key 和淘汰策略。
-- `IrisPresentation` 依赖 `Iris`：拥有 Player、Timeline、UIKit 与 SwiftUI 展示生命周期。
+- `IrisPresentation` 依赖 `Iris`：拥有 URL/point-target 解析、加载替换与取消、静态默认展示，以及 UIKit/SwiftUI 共用的 Renderer 接口和 Host。
+- `IrisAnimation` 依赖 `Iris` 与 `IrisPresentation`：实现 Timeline、Player、animated UIKit/SwiftUI Renderer，以及每个展示 Consumer 的播放、平台时钟和 active 生命周期。
 
-两个扩展 target 互不依赖。应用或上层组合入口先用 `IrisCache` 构造 Cache facade 并注入 `ImagePipeline`，再把配置完成的 Pipeline 交给 `IrisPresentation`。当前不建立只装类型的 `IrisDomain` target；图片领域语言直接属于 `Iris`。
+`IrisCache` 与 `IrisPresentation` 彼此不依赖；`IrisAnimation` 只在选择动画 Renderer 时叠加到 `IrisPresentation` 之上。应用或上层组合入口先用 `IrisCache` 构造 Cache facade 并注入 `ImagePipeline`，再把配置完成的 Pipeline 交给 `IrisPresentation`；需要播放时额外导入 `IrisAnimation` 并选择 animated Renderer。当前不建立只装类型的 `IrisDomain` target；图片与动画 Source/Session 领域语言直接属于 `Iris`。
+
+测试按产品 target 拆为 `IrisTests`、`IrisCacheTests`、`IrisPresentationTests` 与 `IrisAnimationTests`。`IrisTestSupport` 只承载跨测试 target 共享的 gate、图片 fixture 等辅助代码，不是产品 target，也不定义产品所有权。
 
 ## 总体流程
 
@@ -265,7 +270,7 @@ ImageContainer
 - 播放器不认识 GIF、WebP、APNG 或具体 Decoder；
 - 两者共同依赖 Core 中的 Container 契约，但彼此不形成依赖。
 
-Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。Container 与动画 Source/Session 合同属于 `Iris`；Player、平台生命周期与 Renderer 属于单向依赖 Core 的 `IrisPresentation`。
+Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。Container 与动画 Source/Session 合同属于 `Iris`；通用加载 Host 和 Renderer 接口属于 `IrisPresentation`；Player、Timeline、animated Renderer 与播放生命周期属于依赖前两者的 `IrisAnimation`。
 
 ### ImageProcessor
 
@@ -363,10 +368,10 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 
 ## 展示层
 
-- 展示实现位于 `IrisPresentation`，它只依赖 `Iris`，不依赖 `IrisCache`；缓存实现通过已经配置完成的 `ImagePipeline` 间接参与加载。
+- 通用展示与加载实现位于 `IrisPresentation`，它只依赖 `Iris`，不依赖 `IrisCache`；缓存实现通过已经配置完成的 `ImagePipeline` 间接参与加载。
 - SwiftUI 和 UIKit 共享 ImageRequest、加载结果和 Consumer 生命周期语义。
 - 默认展示只渲染 `container.image`；即使 Container 是 `animated`，没有播放扩展介入时也应稳定地停留在这张 Platform Image。
-- 动画播放作为可选扩展接入。SwiftUI 可以使用 TimelineView；UIKit 可以使用 CADisplayLink。
+- 动画播放通过可选的 `IrisAnimation` 接入。它复用 `IrisPresentation` 的 Renderer 边界，在 SwiftUI 使用 TimelineView、在 UIKit 使用 CADisplayLink，并独立拥有 Player 与播放生命周期。
 - 同一个 Network Image 入口应接受任意受支持的图片格式，不要求调用方预先判断 GIF、WebP 或改用 `AnimatedNetworkImage` 一类的专用入口。
 - 每个展示 Consumer 拥有自己的播放状态；播放器和播放进度不进入共享 Container 或缓存。
 - 不为了动态图默认引入远端格式或播放器依赖，优先使用系统能力。
@@ -374,7 +379,7 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 - 如果圆角或裁切被烘焙进像素，则由 ImageProcessor 表达，并形成不同缓存结果；是否提供内置实现留待后续版本决定。
 - 展示层不拥有一个可随时修改全局配置的 Pipeline；它接收已经配置完成的依赖。
 
-具体的 Source 时间线调整、Player、平台生命周期、Renderer 和验证边界见 [Presentation 实施方案](Documentation/Implementation/Presentation.md)。
+具体的通用加载、静态展示、动画 Timeline、Player、平台生命周期、Renderer 和验证边界见 [Presentation / Animation 实施方案](Documentation/Implementation/Presentation.md)。
 
 ## 当前明确不做
 
@@ -406,7 +411,7 @@ Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处�
 - Task Pool 的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
 - Processor 作用于动态图片时的语义、缓存身份与不支持策略；
-- placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等首个 Presentation checkpoint 之外的外观 API；
+- placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等当前展示 checkpoint 之外的外观 API；
 - 未来版本是否基于真实 Consumer 增加额外 Decoder，以及内置哪些 Processor 与缓存实现。
 
 这些问题仍是 Proposal 或 Unknown，不应在进入实施前被默认当作已经确认的 Requirement。

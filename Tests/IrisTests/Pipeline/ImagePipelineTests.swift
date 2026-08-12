@@ -8,6 +8,7 @@
 import CoreGraphics
 import Foundation
 @testable import Iris
+import IrisTestSupport
 import Testing
 
 @Suite("Image pipeline", .timeLimit(.minutes(1)))

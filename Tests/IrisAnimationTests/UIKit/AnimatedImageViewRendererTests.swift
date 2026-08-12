@@ -1,19 +1,77 @@
 //
 //  AnimatedImageViewRendererTests.swift
-//  IrisTests
+//  IrisAnimationTests
 //
 //  Created by weixi on 2026/8/10.
 //
 
 #if canImport(UIKit) && !os(watchOS)
 import Iris
-@testable import IrisPresentation
+@testable import IrisAnimation
+import IrisTestSupport
 import Testing
 import UIKit
 
 @MainActor
 @Suite("UIKit animated image renderer", .timeLimit(.minutes(1)))
 struct AnimatedImageViewRendererTests {
+    @Test("Window attachment and scoped activity notifications drive activity")
+    func windowActivityRouting() {
+        let sceneToken = NSObject()
+        let activityContext = AnimatedImageViewRenderer.ActivityContext(
+            isActive: { $0.window != nil },
+            notificationBelongsToScene: { notification, view in
+                notification.object as AnyObject? === sceneToken
+                    && view.window != nil
+            }
+        )
+        let window = UIWindow(
+            frame: CGRect(x: 0, y: 0, width: 1, height: 1)
+        )
+        let rootViewController = UIViewController()
+        let renderer = AnimatedImageViewRenderer(
+            activityContext: activityContext
+        )
+        window.rootViewController = rootViewController
+        window.isHidden = false
+
+        defer {
+            renderer.contentView.removeFromSuperview()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        rootViewController.view.addSubview(renderer.contentView)
+        #expect(renderer.isActive)
+
+        NotificationCenter.default.post(
+            name: UIScene.willDeactivateNotification,
+            object: NSObject()
+        )
+        #expect(renderer.isActive)
+
+        NotificationCenter.default.post(
+            name: UIScene.willDeactivateNotification,
+            object: sceneToken
+        )
+        #expect(!renderer.isActive)
+
+        NotificationCenter.default.post(
+            name: UIScene.didActivateNotification,
+            object: sceneToken
+        )
+        #expect(renderer.isActive)
+
+        renderer.contentView.removeFromSuperview()
+        #expect(!renderer.isActive)
+
+        NotificationCenter.default.post(
+            name: UIScene.didActivateNotification,
+            object: sceneToken
+        )
+        #expect(!renderer.isActive)
+    }
+
     @Test("A poster is displayed without creating a platform clock")
     func posterDoesNotCreateDisplayLink() throws {
         let poster = try TestImageFactory.platformImage()

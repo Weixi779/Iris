@@ -1,14 +1,14 @@
-# Presentation 实施方案
+# Presentation / Animation 实施方案
 
-> 状态：首个 checkpoint 已落地，覆盖统一图片入口、UIKit/SwiftUI 各自的加载生命周期、默认静态展示与可选动画播放。
+> 状态：首个 checkpoint 已落地，并已按依赖成本拆分为通用静态展示 `IrisPresentation` 与可选播放扩展 `IrisAnimation`。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Decoding 实施方案](Decoding.md)
 
-Presentation 实现位于 `IrisPresentation` target，并单向依赖无 UI 的 `Iris`。它不依赖 `IrisCache`；缓存能力已经封装在调用方交付的 `ImagePipeline` 中。
+`IrisPresentation` 单向依赖无 UI 的 `Iris`，拥有 URL/point-target 解析、加载替换与取消、通用 Renderer 边界和默认静态 UIKit/SwiftUI 展示。`IrisAnimation` 同时依赖 `Iris` 与 `IrisPresentation`，拥有 Timeline、Player、animated Renderer 和平台播放生命周期。两者都不依赖 `IrisCache`；缓存能力已经封装在调用方交付的 `ImagePipeline` 中。
 
 ## 边界
 
-Presentation 保存 URL/point-target 意图或接收已解析的 `ImageRequest`，再通过配置完成的 `ImagePipeline` 取得 `ImageContainer`：
+`IrisPresentation` 保存 URL/point-target 意图或接收已解析的 `ImageRequest`，再通过配置完成的 `ImagePipeline` 取得 `ImageContainer`：
 
 ```text
 “URL + point target + UI environment” / resolved ImageRequest
@@ -18,15 +18,14 @@ Presentation 保存 URL/point-target 意图或接收已解析的 `ImageRequest`�
 → Platform Presentation
 ```
 
-它负责：
+`IrisPresentation` 负责：
 
 - 同一展示目标上的请求替换、取消和迟到结果隔离；
 - 立即展示 `container.image`；
-- 在安装动画展示能力时，为 `.animated` 创建独立播放会话；
-- 把 UIKit/SwiftUI 生命周期转换为明确的加载与播放状态；
-- 更新当前平台图片。
+- 把 UIKit/SwiftUI 生命周期转换为明确的加载状态；
+- 定义动画扩展复用的 UIKit/SwiftUI Renderer 接口与 Host。
 
-它不解释 URL、缓存来源、Decoder、GIF/WebP/APNG 等具体格式，也不参与 Pipeline Work 合并。Pipeline 成功交付 `ImageContainer` 后，后续播放失败不能反向改写这次 Load 的终值。
+`IrisAnimation` 在调用方选择 animated Renderer 时为 `.animated` 创建独立 Session，把平台 active 生命周期转换为播放状态，并更新当前平台图片。两个展示 target 都不解释缓存来源、Decoder、GIF/WebP/APNG 等具体格式，也不参与 Pipeline Work 合并。Pipeline 成功交付 `ImageContainer` 后，后续播放失败不能反向改写这次 Load 的终值。
 
 ## 动画时间线
 
@@ -66,7 +65,7 @@ public protocol ImageAnimationSession: Actor {
 - `AnyImageAnimationSource` 构造时读取一次 durations，并对每个有效 index 调用一次 `estimatedDecodedByteCount(at:)`，把结果冻结为逐帧 cost snapshot；同时校验至少两帧、全部时长大于零、总时长可安全表达；
 - 默认 `ImageDecoder` 在 Source 构造前由配置完成的 `maximumAnimationFrameCount` 执行 metadata 准入，默认上限为 4,096 且配置值必须大于零；
 - 默认 Decoder 在分配 durations 等 O(n) metadata 容器前拒绝超限帧数，逐帧 metadata 扫描期间检查 Task cancellation，且不保留 ImageIO property dictionary；自定义 Decoder 对自己产生的 Source 承担对等准入责任；
-- Presentation 只消费已准入的时间线，不二次扫描 metadata，也不用网络字节上限代替帧数准入；
+- `IrisAnimation` 只消费已准入的时间线，不二次扫描 metadata，也不用网络字节上限代替帧数准入；
 - duration 从 Frame 移到 Source，避免 Timeline metadata 与帧返回值形成两套真相；
 - `estimatedDecodedByteCount(at:)` 只在有效 index 上调用；非空值必须大于零，否则 `AnyImageAnimationSource` 构造失败，`nil` 表示无法可靠估算；后续查询只读取 snapshot，不再调用底层 Source；
 - cost 是预取调度与保留的启发式预算，不是资源安全上限；真正的像素准入仍由 Decoder policy 负责；
@@ -85,8 +84,10 @@ flowchart TD
     Container --> Animation["ImageAnimation"]
     Animation -->|"animated"| Source["shareable immutable Source"]
 
-    UIKitHost["UIKit Host + Load Token"] --> UIKitPlayer["Player instance"]
-    SwiftUIHost["SwiftUI Loader + Load Token"] --> SwiftUIPlayer["Player instance"]
+    UIKitHost["IrisPresentation UIKit Host + Load Token"] --> UIKitRenderer["IrisAnimation animated Renderer"]
+    SwiftUIHost["IrisPresentation SwiftUI Loader + Load Token"] --> SwiftUIRenderer["IrisAnimation animated Renderer"]
+    UIKitRenderer --> UIKitPlayer["Player instance"]
+    SwiftUIRenderer --> SwiftUIPlayer["Player instance"]
 
     Source --> UIKitSession["independent Session"]
     Source --> SwiftUISession["independent Session"]
@@ -103,10 +104,10 @@ flowchart TD
 - `AnyImageAnimationSource` 的副本共享一个进程内 instance identity；重新 type-erase 得到新的 identity。SwiftUI 动画 Renderer 只用它与即时图片引用、预取预算决定 Presentation Model 是否重建，它不是 Work Identity、Cache Key 或持久资源身份；
 - 每个实际展示 Consumer 独占一个 Player；
 - 每个 Player 从 Source 创建自己的 `ImageAnimationSession`；
-- Player、加载 Token 和帧 Token 都属于展示实例，不进入 Pipeline 或 Cache；
+- `IrisPresentation` 的加载 Token 与 `IrisAnimation` 的 Player/帧 Token 都属于展示实例，不进入 Pipeline 或 Cache；
 - UIKit 与 SwiftUI 共享 Player 实现，不共享平台生命周期对象。
 
-Player、Timeline、加载 Token 与 UIKit/SwiftUI 适配全部属于 `IrisPresentation`。`ImageContainer`、`PlatformImage` 与动画 Source/Session 合同保留在 `Iris`，因此第三方 Decoder 不需要依赖展示 target。
+`ImageContainer`、`PlatformImage` 与动画 Source/Session 合同保留在 `Iris`，因此第三方 Decoder 不需要依赖展示 target。加载 Token、请求解析、Host 和通用 Renderer 接口属于 `IrisPresentation`；Player、Timeline、animated Renderer、帧 Token 与播放生命周期属于 `IrisAnimation`。
 
 ## 公共展示入口
 
@@ -121,7 +122,6 @@ public protocol ImageViewRendering: AnyObject {
 
     func display(_ container: ImageContainer)
     func reset()
-    func setActive(_ isActive: Bool)
 }
 
 @MainActor
@@ -166,7 +166,7 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
 }
 ```
 
-内置动画能力通过可直接构造的 Renderer 接入，不要求调用方实现 Player：
+导入 `IrisAnimation` 后，内置动画能力通过可直接构造的 Renderer 接入，不要求调用方实现 Player：
 
 ```swift
 @MainActor
@@ -193,7 +193,7 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
 - `prefetchByteLimit == 0` 关闭预取，只保留当前展示图片；
 - Player 仍是 internal 实现细节，调用方不需要也不能绕过 Renderer 直接驱动它。
 
-两端都提供默认静态 Renderer 的便利初始化；动画 Renderer 也是通用 Renderer，收到 `.poster` 时正常静态展示。首个 checkpoint 由两种内置实现共同验证 Renderer 是静态与动画展示共享的替换边界；Player 自身不抽协议。
+`IrisPresentation` 两端都提供默认静态 Renderer 的便利初始化；`IrisAnimation` 的 Renderer 也遵守同一通用边界，收到 `.poster` 时正常静态展示。首个 checkpoint 由两个 target 的内置实现共同验证 Renderer 是静态与动画展示共享的替换边界；Player 自身不抽协议。
 
 Pipeline 在 Host 构造时注入并保持不变。首个 checkpoint 不增加全局 Pipeline、Environment Pipeline、自动 View 尺寸测量或运行中热换配置。
 
@@ -204,10 +204,10 @@ Core `ImageRequest` 是已解析的 Pipeline 请求：只保存可选的最终 `
 Presentation 的 URL convenience 保存 `URL + optional point target` 意图，由具体展示环境解析 scale 后再构造 Core Request：
 
 - 内部先将 URL 意图解析为 `.none`、`.deferred`、`.resolved(ImageRequest)` 或 `.failed(PresentationRequestError)`；只有 `.resolved` 产生 `PresentationLoadIdentity` 并进入 Pipeline，未校验的 `CGSize` / `CGFloat` 不直接成为 Load Identity；
-- `.none` 执行 reset；`.deferred` 保留 URL/target 意图，但会取消旧 Load、停止 Player 并清空旧图，在有效 environment scale 出现前不创建 Load Token 或调用 Pipeline；
-- UIKit 从 Host View 所在 window 的 Trait Environment 读取 `displayScale`；detached URL intent 延迟 Load，进入具体 window 时重新解析，之后 trait scale 变化会形成新的 resolved Request；单纯 detach 只暂停播放并保留已展示图片；
+- `.none` 执行 reset；`.deferred` 保留 URL/target 意图，但会取消旧 Load、reset 当前 Renderer 并清空旧图，在有效 environment scale 出现前不创建 Load Token 或调用 Pipeline；若安装 animated Renderer，它在 reset 时停止自己的 Player；
+- UIKit 从 Host View 所在 window 的 Trait Environment 读取 `displayScale`；detached URL intent 延迟 Load，进入具体 window 时重新解析，之后 trait scale 变化会形成新的 resolved Request；播放 active 状态由 `IrisAnimation` Renderer 自己从其 content view 的 window/scene 生命周期取得；
 - SwiftUI initializer 只保存 URL/target 意图，View body 取得 `EnvironmentValues.displayScale` 后才形成 resolved Request，不在 Environment 注入前提前猜测；
-- Presentation 逐边以 `ceil(target × displayScale)` 解析正整数 pixel target；target 非法或乘法溢出时进入 `.failed`：先取消旧 Load、停止 Player 并清空旧图，再保留内部 `PresentationRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
+- `IrisPresentation` 逐边以 `ceil(target × displayScale)` 解析正整数 pixel target；target 非法或乘法溢出时进入 `.failed`：先取消旧 Load、reset Renderer 并清空旧图，再保留内部 `PresentationRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
 - 相同的确定性解析错误不自动循环重试；URL、target 或有效 environment scale 变化时重新执行纯解析，解析成功后才启动 Load；
 - scale 变化会改变 resolved pixel target、`request.displayScale` 与 Presentation Load Identity，因此重新加载正确像素结果；
 - 显式 `ImageRequest` overload 将调用方给定的 pixel target 与 display scale 视为已解析事实，不随 UI scale 变化重写；
@@ -221,7 +221,7 @@ UIKit 与 SwiftUI 各自维护加载状态，但遵守相同合同：
 new request
 → replace Load Token
 → cancel old Task
-→ stop old Player silently
+→ reset old Renderer
 → start pipeline.image(for:)
 → completion checks Task cancellation + exact Token
 → only current result may update UI
@@ -233,15 +233,15 @@ new request
 - Token 使用私有引用身份，不使用可溢出的计数器，也不成为 Work Identity；
 - UIKit 在 resolved Request 改变，或 canceled/failed 的相同 Request 再次设置时创建新 Token；`nil` 代表 reset；
 - SwiftUI 使用 resolved Identity 控制 `.task(id:)`，Loader 内仍保留 Token 作为最终迟到结果门禁；disappear 取消了未完成的 execution 后，reappear 的同 Identity task 必须重启；
-- 新 execution 启动前先静默停止旧 Player 并清空展示状态：UIKit 调用 Renderer `reset()`；SwiftUI 清空 Loader 的 Container，使旧 content、Presentation Model 与 Player 退出层级；首个 checkpoint 没有 placeholder，因此加载中不保留旧资源图片；
+- 新 execution 启动前先 reset 旧 Renderer 并清空展示状态：UIKit 调用 Renderer `reset()`；SwiftUI 清空 Loader 的 Container，使旧 content 退出层级；若使用 `IrisAnimation`，animated Renderer 随之停止并释放自己的 Model/Player。首个 checkpoint 没有 placeholder，因此加载中不保留旧资源图片；
 - Load 失败保持当前 request 的空展示状态并记录 failed execution，不恢复旧图、不把错误伪装成 poster；再次显式设置/执行同一 Request 即是重试，首版不另增 reload API；
 - UIKit 可通过再次 `setImage` 重试失败的同一 Request；SwiftUI 在同一 task scope 重新 appear 时重试已失败/取消的 execution，持续可见时的显式刷新由请求先变为 `nil` 再恢复完成；
-- `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task、失效 Token 并停止该 execution 的 Player，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
-- `reset()` / `setImage(nil)` 取消 execution、停止并释放 Player，清除 requested Identity、错误与当前图片；
+- `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task 并失效 Token，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
+- `reset()` / `setImage(nil)` 取消 execution、reset Renderer，并清除 requested Identity、错误与当前图片；animated Renderer 同步停止并释放自己的 Player；
 - Pipeline 在 Host 生命周期内不变；Provider 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
-- 新结果展示前已停止旧 Player；结果回调仍需检查 exact Token，避免旧 Player 或旧 Load 覆盖当前状态；
+- 新结果展示前已 reset 旧 Renderer；结果回调仍需检查 exact Token，避免旧 Renderer 或旧 Load 覆盖当前状态；animated Renderer 内部另用 Player Token 拒绝迟到帧；
 - 单个 UI Consumer 取消只取消自己的 Pipeline Subscription，Pipeline 仍按 WorkPool 合同保护其他 Consumer；
-- Presentation 不把请求失败伪装成 poster，也不在失败后自行 Retry。
+- `IrisPresentation` 不把请求失败伪装成 poster，也不在失败后自行 Retry。
 
 Placeholder、Failure Content、Transition、Progress 和 completion callback 不进入首个 checkpoint；它们在基础终值和替换语义验证后再设计。
 
@@ -258,15 +258,15 @@ ImageContainer
     └── animated Renderer creates Player + Session
 ```
 
-- 默认静态 Renderer 永远只使用 `container.image`；即使结果是 animated，也稳定停留在该图片；
-- 动画 Renderer 不识别 GIF/WebP/APNG，只 switch `ImageAnimation`；
+- `IrisPresentation` 的默认静态 Renderer 永远只使用 `container.image`；即使结果是 animated，也稳定停留在该图片；
+- `IrisAnimation` 的 Renderer 不识别 GIF/WebP/APNG，只 switch `ImageAnimation`；
 - 未安装动画 Renderer 不构成 Load 失败；
-- 动画 Renderer 在创建 Player 前就必须完成即时图片展示；
-- 替换、reset 和销毁时先 `stop()` Player，再释放 Session 与平台时钟。
+- animated Renderer 在创建 Player 前就必须完成即时图片展示；
+- 替换、reset 和销毁时由 `IrisAnimation` Renderer 先 `stop()` Player，再释放 Session 与平台时钟。
 
 ## ImageAnimationPlayer
 
-`ImageAnimationPlayer` 是 `@MainActor` 的 internal concrete class。它不加锁、不实现公共协议，也不持有 `CADisplayLink`、`TimelineView` 或系统 Accessibility 状态。
+`ImageAnimationPlayer` 是 `IrisAnimation` 中 `@MainActor` 的 internal concrete class。它不加锁、不实现公共协议，也不持有 `CADisplayLink`、`TimelineView` 或系统 Accessibility 状态。
 
 Player 拥有：
 
@@ -366,19 +366,19 @@ Prefetch 的失败、取消和过期结果只会被丢弃，不改变 Player ter
 
 ### UIKit
 
-- `NetworkImageBinding` 在 MainActor 持有 Load Token、Task 与 Renderer；
-- `NetworkImageView` 安装 Renderer 的稳定 `contentView`，一个 Renderer 实例不能被多个 Host 共享；
-- Animated Renderer 拥有 `UIImageView`、Player 和 `CADisplayLink`；
+- `IrisPresentation` 的 `NetworkImageBinding` 在 MainActor 持有 Load Token、Task 与 Renderer；
+- `IrisPresentation` 的 `NetworkImageView` 安装 Renderer 的稳定 `contentView`，一个 Renderer 实例不能被多个 Host 共享；
+- `IrisAnimation` 的 Animated Renderer 拥有 `UIImageView`、Player 和 `CADisplayLink`；
 - DisplayLink 只在 `player.requiresTicks` 时存在，并加入 main run loop common mode；
-- `didMoveToWindow` 在进入具体 window 时重新解析 URL 意图的 display scale，并与 `UIWindowScene.activationState` 共同决定 active；detach 只暂停并保留已展示图片，不声称精确判断 ScrollView 裁切后的屏幕可见性；
-- static/animated 替换时先 stop 旧 Player，再设置新图片；
+- `NetworkImageView.didMoveToWindow` 在进入具体 window 时重新解析 URL 意图的 display scale；Animated Renderer 由自己的 content view window 与 `UIWindowScene.activationState` 决定 Player active，detach 只暂停并保留已展示图片，不声称精确判断 ScrollView 裁切后的屏幕可见性；
+- static/animated 替换由通用 Binding 调用 Renderer；animated Renderer 内部先 stop 旧 Player，再设置新图片；
 - UIKit 首版覆盖 iOS、tvOS 和 visionOS，不增加 WatchKit 或专用 AppKit View。
 
 ### SwiftUI
 
-- `NetworkImageLoader` 是 MainActor Observable state，持有 Load Token 与当前 Container；
+- `IrisPresentation` 的 `NetworkImageLoader` 是 MainActor Observable state，持有 Load Token 与当前 Container；
 - `.task(id:)` 管理请求开始和结构化取消，Loader Token 拒绝迟到终值；
-- Animated Renderer 返回带 `@StateObject` Presentation Model 的内容 View；Model 独占 Player；
+- `IrisAnimation` 的 Animated Renderer 返回带 `@StateObject` Presentation Model 的内容 View；Model 独占 Player；
 - Animated Renderer 用即时图片引用、Source instance identity 与预取预算组成本地 View identity，因此即使脱离 `NetworkImage` 单独使用，替换 Source 也会销毁旧 Model/Player；
 - `TimelineView(.animation(..., paused: !requiresTicks))` 只负责 tick 驱动；
 - `onAppear`、`onDisappear` 与 `scenePhase` 转换为 Player active；
@@ -396,34 +396,45 @@ Reduce Motion 是业务可以使用的环境信号，不是 Iris 对所有动画
 ```text
 Sources/IrisPresentation/
 ├── PresentationLoadIdentity.swift
+├── UIKit/
+│   ├── ImageViewRendering.swift
+│   ├── NetworkImageBinding.swift
+│   └── NetworkImageView.swift
+└── SwiftUI/
+    ├── NetworkImageRendering.swift
+    ├── NetworkImageLoader.swift
+    └── NetworkImage.swift
+
+Sources/IrisAnimation/
 ├── Animation/
 │   ├── ImageAnimationTimeline.swift
 │   └── ImageAnimationPlayer.swift
 ├── UIKit/
-│   ├── ImageViewRendering.swift
-│   ├── NetworkImageBinding.swift
-│   ├── NetworkImageView.swift
 │   └── AnimatedImageViewRenderer.swift
 └── SwiftUI/
-    ├── NetworkImageRendering.swift
-    ├── NetworkImageLoader.swift
-    ├── NetworkImage.swift
     └── AnimatedNetworkImageRenderer.swift
+
+Tests/
+├── IrisTests/                  # Core、Pipeline、Network、Decoding、Source/Session
+├── IrisCacheTests/             # Cache endpoint、Store contract 与 cache-first integration
+├── IrisPresentationTests/      # request resolution、loading、static/common rendering
+├── IrisAnimationTests/         # Timeline、Player、animated UIKit/SwiftUI rendering
+└── IrisTestSupport/            # 非产品 target；跨测试 target 的 gate 与图片 fixture
 ```
 
-静态 Renderer 与小型私有辅助类型放在对应 Rendering/Player 文件中；target 内不再增加 Domain、Registry 或 Namespace 层。
+静态 Renderer 与通用加载辅助类型留在 `IrisPresentation` 的对应文件；Player 与 animated Renderer 的私有辅助类型留在 `IrisAnimation`。两个 target 内都不再增加 Domain、Registry 或 Namespace 层。
 
 ## 实现组成
 
-1. frame durations 位于 Source，Frame 不再承载时间线，GIF metadata 在 Source 构造前完成准入与快照；
-2. Timeline、MainActor Player、Token 与单帧 Buffer 构成平台无关的播放内核；
-3. UIKit 由 Renderer、Binding 与 `NetworkImageView` 承接 window/scene 生命周期与 DisplayLink；
-4. SwiftUI 由 Loader、Renderer 与 `NetworkImage` 承接 task identity、scene 生命周期与 Player 重建；
-5. macOS 单元测试与全平台编译门禁共同验证公共边界。
+1. `Iris` 的 frame durations 位于 Source，Frame 不再承载时间线，GIF metadata 在 Source 构造前完成准入与快照；
+2. `IrisPresentation` 的 request resolution、Load Token、Binding/Loader、Host 与静态 Renderer 构成格式无关的加载展示层；
+3. `IrisAnimation` 的 Timeline、MainActor Player、帧 Token 与单帧 Buffer 构成平台无关的播放内核；
+4. UIKit animated Renderer 承接 window/scene active 与 DisplayLink，SwiftUI animated Renderer 承接 appear/scenePhase、TimelineView 与 Player Model 重建；
+5. 四个按产品 target 划分的 test target 与非产品 `IrisTestSupport` 共同验证 target 边界。
 
 ## 验证
 
-Iris / Player：
+Iris / IrisAnimation Player：
 
 - Source 拒绝少于两帧、非正 duration、非空且非正的 cost 和不可表达的总时长；Any Source 对每个有效 index 只读取一次 cost 并稳定返回 snapshot；默认 GIF 对已知 canvas/target 返回归一化 `width × height × 4` 的非空 cost，无法表达时返回 `nil`；默认 Decoder/Source 额外拒绝超过配置的帧数，metadata 扫描可取消且不在超限前分配全帧数组；
 - Timeline 的帧边界、finite/infinite repetition 与大跨度掉帧追赶；
@@ -442,7 +453,7 @@ Iris / Player：
 - 两个 Player 从同一 Source 创建两个 Session，进度互不影响；
 - 单帧预取命中、关闭、超预算、未知 cost、失效和清理；in-flight prefetch 命中最新 demand 时提升为 demanded，同一 index 只调用一次 Session 并按 demanded 语义完成。
 
-UIKit/SwiftUI：
+IrisPresentation / IrisAnimation UIKit、SwiftUI：
 
 - 同一入口和 animated Renderer 均可展示 static/animated Container；
 - 默认 Renderer 对 animated 只显示 `container.image`，不创建 Session；
@@ -453,14 +464,15 @@ UIKit/SwiftUI：
 - `playsAnimation` 更新只改变当前 Renderer/Player，不重新调用 Pipeline；
 - 新 Load Token 阻止旧 Pipeline 终值更新 UI；
 - animated → static 替换时，旧的即时展示图片或迟到帧不能覆盖新静态图；
-- UIKit window/scene 与 SwiftUI appear/scenePhase 正确暂停和恢复；
+- animated Renderer 将 UIKit window/scene 与 SwiftUI appear/scenePhase 映射为 active；单元测试验证 active policy，并在 iOS Simulator 覆盖真实 UIView attach/detach 回调与 scoped notification 路由；纯 Package test 没有 app host，不宣称覆盖真实 UIWindowScene identity/activation 或 SwiftUI 生命周期回调链路；
 - 平台时钟只在 `requiresTicks` 时运行并在 reset/销毁后释放；
 - Reduce Motion 环境变化不会在 Player 内隐式改变播放，业务显式映射时才改变。
 
 验证门禁：
 
-- macOS `swift test` 覆盖 Timeline、Player、Source 与 SwiftUI model；
-- iOS Simulator 测试覆盖 UIKit Binding/Renderer/View 生命周期；
+- macOS `swift test` 分别通过 `IrisTests`、`IrisCacheTests`、`IrisPresentationTests` 与 `IrisAnimationTests` 覆盖 Core/Source、Cache、通用加载和动画 Player/Renderer；
+- `IrisTestSupport` 只提供共享测试 fixture，不作为产品能力接受测试；
+- iOS Simulator 实际执行四个 test target；`IrisAnimationTests` 覆盖 UIView attach/detach 与可控 scene-notification routing。真实 UIWindowScene identity/activation、onAppear/onDisappear 与 scenePhase 链路仍需后续 app-hosted 集成测试；
 - iOS、macOS、tvOS、watchOS、visionOS 与 Mac Catalyst 编译；
 - `git diff --check`。
 

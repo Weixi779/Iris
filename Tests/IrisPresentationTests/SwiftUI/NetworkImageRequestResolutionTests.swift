@@ -1,6 +1,6 @@
 //
 //  NetworkImageRequestResolutionTests.swift
-//  IrisTests
+//  IrisPresentationTests
 //
 //  Created by weixi on 2026/8/10.
 //

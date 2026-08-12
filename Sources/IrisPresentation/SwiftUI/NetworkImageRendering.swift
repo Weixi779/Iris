@@ -23,8 +23,8 @@ public protocol NetworkImageRendering {
 
 /// The default Renderer, which displays only the Container's immediate image.
 ///
-/// Animated Containers intentionally remain still. Use
-/// ``AnimatedNetworkImageRenderer`` to opt into playback.
+/// Animated Containers intentionally remain still. Import `IrisAnimation` and
+/// use `AnimatedNetworkImageRenderer` to opt into playback.
 @MainActor
 public struct StaticNetworkImageRenderer: NetworkImageRendering {
     public init() {}
@@ -35,10 +35,14 @@ public struct StaticNetworkImageRenderer: NetworkImageRendering {
 }
 
 @MainActor
-struct NetworkImagePlatformView: View {
-    let image: PlatformImage
+package struct NetworkImagePlatformView: View {
+    package let image: PlatformImage
 
-    var body: some View {
+    package init(image: PlatformImage) {
+        self.image = image
+    }
+
+    package var body: some View {
         #if canImport(UIKit)
         Image(uiImage: image)
         #elseif canImport(AppKit)

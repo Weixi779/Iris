@@ -2,7 +2,7 @@
 
 > 状态：V1 的 ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 等额外格式不属于 V1。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation 实施方案](Presentation.md) · [Work Pool 实施方案](WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation / Animation 实施方案](Presentation.md) · [Work Pool 实施方案](WorkPool.md)
 
 ## 边界
 
@@ -102,7 +102,7 @@ ImageContainer
 
 `image` 始终可立即展示。`.animated` 表示还存在格式无关的 Animation Source，不表示正在播放。
 
-默认 GIF Source 保存 encoded Data、Descriptor、pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同 pixel target、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；Presentation 只消费通过准入后冻结的时间线 metadata，并负责播放器、暂停恢复和 UI 生命周期。
+默认 GIF Source 保存 encoded Data、Descriptor、pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同 pixel target、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；`IrisPresentation` 只负责通用加载与静态展示，选择 `IrisAnimation` 时才由后者消费已准入的时间线 metadata，并负责播放器、暂停恢复和 UI 播放生命周期。
 
 ## 并发与取消
 
@@ -129,4 +129,4 @@ ImageContainer
 - APNG、WebP、HEICS 动画 Source；
 - 定义 Processor identity 与最终图片身份的具体表达。
 
-Decoding 不负责播放 UI；播放器、时钟与平台生命周期由 Presentation checkpoint 实现。Decoding 首版仍不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。
+Decoding 不负责播放 UI；播放器、时钟与平台播放生命周期由可选的 `IrisAnimation` 实现。`IrisPresentation` 保持通用加载、Renderer 接口与静态默认展示。Decoding 首版仍不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。

@@ -1,6 +1,6 @@
 //
 //  ImageAnimationTimeline.swift
-//  IrisPresentation
+//  IrisAnimation
 //
 //  Created by weixi on 2026/8/10.
 //

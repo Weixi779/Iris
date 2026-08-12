@@ -1,18 +1,47 @@
 //
 //  AnimatedImageViewRenderer.swift
-//  IrisPresentation
+//  IrisAnimation
 //
 //  Created by weixi on 2026/8/10.
 //
 
 #if canImport(UIKit) && !os(watchOS)
 import Iris
+import IrisPresentation
 import UIKit
 
 /// Presents poster images and optionally plays animated image containers.
 @MainActor
 public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     private final class PlayerToken {}
+
+    @MainActor
+    struct ActivityContext {
+        let isActive: (UIView) -> Bool
+        let notificationBelongsToScene: (Notification, UIView) -> Bool
+
+        static let platform = ActivityContext(
+            isActive: { view in
+                view.window?.windowScene?.activationState == .foregroundActive
+            },
+            notificationBelongsToScene: { notification, view in
+                guard let scene = notification.object as? UIScene else {
+                    return false
+                }
+                return scene === view.window?.windowScene
+            }
+        )
+    }
+
+    @MainActor
+    private final class ActivityImageView: UIImageView {
+        var didMoveToWindowHandler: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            didMoveToWindowHandler?()
+        }
+    }
 
     @MainActor
     private final class DisplayLinkTarget: NSObject {
@@ -43,8 +72,10 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     }
 
     private let prefetchByteLimit: UInt
+    private let activityImageView: ActivityImageView
+    private let activityContext: ActivityContext
 
-    private var isActive = false
+    private(set) var isActive = false
     private var player: ImageAnimationPlayer?
     private var playerToken: PlayerToken?
     private var displayLink: CADisplayLink?
@@ -54,17 +85,39 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         displayLink != nil
     }
 
-    public init(
+    public convenience init(
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024
     ) {
+        self.init(
+            playsAnimation: playsAnimation,
+            prefetchByteLimit: prefetchByteLimit,
+            activityContext: .platform
+        )
+    }
+
+    init(
+        playsAnimation: Bool = true,
+        prefetchByteLimit: UInt = 16 * 1024 * 1024,
+        activityContext: ActivityContext
+    ) {
         self.playsAnimation = playsAnimation
         self.prefetchByteLimit = prefetchByteLimit
-        imageView = UIImageView()
+        self.activityContext = activityContext
+        let imageView = ActivityImageView()
+        self.imageView = imageView
+        activityImageView = imageView
         super.init()
+
+        imageView.didMoveToWindowHandler = { [weak self] in
+            self?.updatePresentationActivity()
+        }
+        observeSceneLifecycle()
+        updatePresentationActivity()
     }
 
     isolated deinit {
+        NotificationCenter.default.removeObserver(self)
         stopPlayer()
     }
 
@@ -99,10 +152,59 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         imageView.image = nil
     }
 
-    public func setActive(_ isActive: Bool) {
+    func setActive(_ isActive: Bool) {
         guard self.isActive != isActive else { return }
         self.isActive = isActive
         player?.isActive = isActive
+    }
+
+    private func observeSceneLifecycle() {
+        let center = NotificationCenter.default
+        center.addObserver(
+            self,
+            selector: #selector(sceneDidActivate(_:)),
+            name: UIScene.didActivateNotification,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(sceneWillDeactivate(_:)),
+            name: UIScene.willDeactivateNotification,
+            object: nil
+        )
+    }
+
+    @objc
+    private func sceneDidActivate(_ notification: Notification) {
+        updatePresentationActivity(
+            for: notification,
+            isActive: true
+        )
+    }
+
+    @objc
+    private func sceneWillDeactivate(_ notification: Notification) {
+        updatePresentationActivity(
+            for: notification,
+            isActive: false
+        )
+    }
+
+    private func updatePresentationActivity(
+        for notification: Notification,
+        isActive: Bool
+    ) {
+        guard activityContext.notificationBelongsToScene(
+            notification,
+            activityImageView
+        ) else {
+            return
+        }
+        setActive(isActive)
+    }
+
+    private func updatePresentationActivity() {
+        setActive(activityContext.isActive(activityImageView))
     }
 
     private func updateDisplayLink(requiresTicks: Bool) {
