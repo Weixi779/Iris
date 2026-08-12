@@ -39,7 +39,7 @@ public protocol ImageDataStoring<Key>: Sendable {
 }
 ```
 
-Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量、I/O 与细粒度观测，但不认识 `ImageRequest`、pixel target 或 display scale。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
+Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量与 I/O，但不认识 `ImageRequest`、pixel target 或 display scale；未来若引入细粒度缓存观测，也应位于 Store 边界。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
@@ -218,6 +218,6 @@ Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示�
 - 独立 Data Read/Write WorkPool、Cache Stage 或带 `level` 的 Store 数组；
 - best-effort/write-behind、stale refresh、corrupt-entry 自动修复或隐式回源；
 - compatible-size hit、跨 Pipeline Cache I/O 合并或 Processor 的最终缓存语义；
-- 公共 Profiler/Event 模型与指标持久化。
+- `v0.1.0-beta.1` 不提供公共 Profiler/Event 模型与指标持久化。
 
 只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；默认 Memory/Disk Store 直接在 `IrisCache` 中实现。只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。

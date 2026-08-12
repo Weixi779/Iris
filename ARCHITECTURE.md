@@ -1,6 +1,8 @@
 # Iris 当前架构方向
 
 > 本文记录项目早期已经讨论形成的方向共识，用于防止后续遗忘或偏航。它不是实施方案；类型命名、协议签名、线程模型和具体算法仍可在实现阶段调整。
+>
+> 发布边界：`v0.1.0-beta.1` 不提供统一 Profiler/Event、内建 metrics 或 logging 集成；下文相关内容只冻结未来的所有权与非侵入边界，不构成本次发布门禁。
 
 ## 项目定位
 
@@ -60,7 +62,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 相同工作的合并与结果分发；
 - Consumer 的加入、移除、取消和优先级变化；
 - 各阶段 Task Pool 与资源调度；
-- 阶段级观测和性能分析。
+- 未来阶段级观测和性能分析的关联边界；`v0.1.0-beta.1` 尚未实现该能力。
 
 运行时保持 cache-first：同步 Image Cache 先查，之后由 Cached Image Load Work 合并 Data Store read → Decode；只有完整 Cache-only miss 才让每个 Consumer 准备 Provider Request，再由 Network-capable Image Load Work 编排 Network、Decode 与回写。未配置某类 Cache 时直接退化对应路径，不创建空 Stage 或空 Work。
 
@@ -69,8 +71,8 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 缓存是 Iris 的核心设计点，而不是某个具体 LRU 容器的包装。Iris 以缓存处在 Pipeline 中的位置和承载的值区分一级、二级缓存，而不以“内存”“磁盘”等物理介质命名能力。
 
 - 一级图片缓存与二级数据缓存具有不同的成本、并发模型与生命周期，不要求用一套对称接口强行统一。
-- 对外边界首先保证可替换和可观测，具体实现不应绑死 Pipeline。
-- `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期、I/O 与细粒度观测，但不认识 `ImageRequest`。
+- 对外边界首先保证可替换；未来引入观测时，不应要求具体实现绑死 Pipeline。
+- `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期与 I/O；未来的细粒度观测也归属于 Store，但 Store 不认识 `ImageRequest`。
 - `Iris` 中的 `ImageCache` 与 `ImageDataCache` 是 request-facing `final class` facade。`IrisCache` 提供 Key Provider、Store 合同与 configured endpoint construction，通过 `Iris` 的 package-only port 将实现绑定为一个 scope；Pipeline 只持有配置完成的 facade。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol。
 - 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
 - 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
@@ -87,7 +89,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 一级图片缓存命中只可能代表确定的静态最终结果，因此 Pipeline 可以安全地将其重建为 `ImageContainer(image: cachedImage, animation: .poster)`。
 - 动态图片的原始 encoded data 可以正常写入二级数据缓存；后续请求从数据重新解码 `image` 与动画信息。
 - 每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 后才生成至多一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
-- 存储观测至少应能回答命中、未命中、写入、淘汰、拒绝和 IO 成本；最终事件模型尚未确定。
+- 未来若加入存储观测，至少应能回答命中、未命中、写入、淘汰、拒绝和 I/O 成本；最终事件模型尚未确定。
 
 Latte 可以继续独立发展。`Iris` 当前不计划强制依赖 Latte；未来可以通过 `IrisCache` 中的适配层或独立集成模块接入，而不让两个项目相互锁死。
 
@@ -258,7 +260,7 @@ ImageContainer
 
 `image` 就是 `image`，它在公共语义上不叫 poster 或封面。对于静态结果，它是最终图片；对于动态结果，它是无需播放器也能立即展示的 Platform Image，通常来自首帧，但不把“第零帧”写死为公共契约。Iris 不使用装有全部动画帧的 `UIImage` 作为这个字段。
 
-如果 source 实际只暴露一张可解码图片，或当前 Decoder/系统能力从未接管该格式的动画语义，Container 可以作为 `.poster` 返回，并由 Profiler 记录能力事实；一旦 Decoder 已识别多帧并接管动画，animation source 构造失败就是解码错误，不能静默退化为 `.poster`。Iris 不为这种差异增加 `posterOnly` 第三状态；连 `image` 也无法得到时同样是解码失败。
+如果 source 实际只暴露一张可解码图片，或当前 Decoder/系统能力从未接管该格式的动画语义，Container 可以作为 `.poster` 返回，未来 Profiler 可以记录这一能力事实；一旦 Decoder 已识别多帧并接管动画，animation source 构造失败就是解码错误，不能静默退化为 `.poster`。Iris 不为这种差异增加 `posterOnly` 第三状态；连 `image` 也无法得到时同样是解码失败。
 
 解码扩展与播放扩展必须保持职责分离：
 
@@ -353,13 +355,13 @@ WorkPool
 - 只有最后一个 Consumer 离开时，Pool 才取消底层共享 Task 并移除 Entry；之后到达的旧完成事件由 Entry token 检查拒绝；
 - Actor 不直接执行 Consumer 提供的任意 callback，避免调用方代码在 Pool 的隔离域中运行或产生同步重入。
 
-这套 Subscription 首先冻结终值与取消语义。Network Progress、渐进式 Decode Preview 以及公开 `ImageTask.events` 的广播模型仍属于后续事件设计；首版不为了它们提前让通用 Work Pool 认识 UI、`ImageContainer` 或某种固定的领域 Event。
+这套 Subscription 首先冻结终值与取消语义。Network Progress、渐进式 Decode Preview 以及公开 `ImageTask.events` 的广播模型仍属于后续事件设计；`v0.1.0-beta.1` 不为了它们提前让通用 Work Pool 认识 UI、`ImageContainer` 或某种固定的领域 Event。
 
-## 观测与 Profiler
+## 观测与 Profiler（`v0.1.0-beta.1` 延期）
 
-可观测性是核心能力，不是后续附加日志。
+可观测性仍是后续演进的核心架构能力，但 `v0.1.0-beta.1` 不提供统一 Profiler/Event、内建 metrics 或 logging 集成，也不以它们作为发布门禁。
 
-Profiler 应能围绕一次 Load 观察缓存、排队、网络、解码、处理、工作合并和结果分发。具体事件结构尚未确定，但应遵守：
+未来若引入 Profiler，应能围绕一次 Load 观察缓存、排队、网络、解码、处理、工作合并和结果分发。具体事件结构尚未确定，但应遵守：
 
 - 观测不能反向控制 Pipeline；
 - 不为了观测引入公开 Task Registry 或 Attempt 模型；

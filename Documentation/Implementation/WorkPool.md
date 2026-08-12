@@ -205,7 +205,7 @@ remove last consumer
 
 这意味着 v1 的 priority 是“创建工作时的执行输入”，不是完整的动态调度系统。
 
-普通 Task 只会继承创建 Entry 的第一个 Consumer 的 task-local 值。Work Pool 不允许据此把共享工作归属于该 Load；Profiler 必须使用显式 work identity，并分别关联所有 Consumer。
+普通 Task 只会继承创建 Entry 的第一个 Consumer 的 task-local 值。Work Pool 不允许据此把共享工作归属于该 Load；未来的 Profiler 必须使用显式 work identity，并分别关联所有 Consumer。
 
 ## 与 Pipeline 领域工作的关系
 

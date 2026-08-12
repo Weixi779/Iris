@@ -163,7 +163,7 @@ URLSession、自定义 Client、认证、解密和转换错误保持原始类型
 - 内置 POST、上传、文件下载或 RetryPolicy；
 - 公共 RequestBuilder、Transport 或运行中控制句柄；
 - HTTP Cache 作为图片缓存核心；
-- progress、metrics、streaming 或 progressive response 公共模型；
+- `v0.1.0-beta.1` 不提供公共 progress、metrics、streaming 或 progressive response 模型；
 - 自动分析或哈希任意 URLRequest；
 - 全局 Session、Provider、Registry 或 Work Pool；
 - 跨响应总内存预算与背压。

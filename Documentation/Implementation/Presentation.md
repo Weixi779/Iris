@@ -358,7 +358,7 @@ Demanded frame 解码失败时：
 - 停止 ticks，取消 demanded/prefetch Task；
 - 保留当前展示图片；尚无成功动画帧时，当前展示图片即 `container.image`；
 - 不删除 Data Cache，不隐式回源，不改写已经完成的 Pipeline Load；
-- 首版不增加统一 Event 或公开 playback error stream；未来 Profiler 可以观察该事实。
+- `v0.1.0-beta.1` 不增加统一 Event 或公开 playback error stream；未来 Profiler 可以观察该事实。
 
 Prefetch 的失败、取消和过期结果只会被丢弃，不改变 Player terminal reason，也不影响当前展示图片。
 

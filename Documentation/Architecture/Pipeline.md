@@ -128,7 +128,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 
 ## 非目标
 
-- Processor、Progress、Profiler 或公开 ImageTask；
+- `v0.1.0-beta.1` 不提供 Processor、Progress、Profiler 或公开 ImageTask；
 - Retry、Attempt、POST convenience；
 - SwiftUI/UIKit 展示与动画播放器；
 - 全局单例、热插拔配置或 Registry；

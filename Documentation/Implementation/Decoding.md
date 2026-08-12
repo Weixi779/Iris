@@ -129,4 +129,4 @@ ImageContainer
 - APNG、WebP、HEICS 动画 Source；
 - 定义 Processor identity 与最终图片身份的具体表达。
 
-Decoding 不负责播放 UI；播放器、时钟与平台播放生命周期由可选的 `IrisAnimation` 实现。`IrisPresentation` 保持通用加载、Renderer 接口与静态默认展示。Decoding 首版仍不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。
+Decoding 不负责播放 UI；播放器、时钟与平台播放生命周期由可选的 `IrisAnimation` 实现。`IrisPresentation` 保持通用加载、Renderer 接口与静态默认展示。Decoding 在 `v0.1.0-beta.1` 不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。
