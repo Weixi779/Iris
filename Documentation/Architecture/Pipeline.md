@@ -142,7 +142,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - 相同 Cache-only Identity 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
 - Data miss 后每个 Consumer 独立准备 Provider Request，相同 Network-capable Identity 再合并回源链路；
 - 相同 Network Identity、不同 pixelTarget/displayScale 的 Network 共享、Decode 分流与取消隔离；
-- Data lookup/insert 错误透传，Network decode 失败不回写；
+- Data lookup/insert 的普通错误报告后降级：读取失败回源，写入失败仍交付已解码结果；取消不降级，Network decode 失败不回写；
 - `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
 - URL-only Core convenience 保持原始像素并生成 `@1x` PlatformImage；
 - pixelTarget nil 时 Poster 与动画帧的显式 displayScale；

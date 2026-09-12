@@ -116,7 +116,7 @@ ImageContainer
 - ordered fallback、claimed failure 与 unsupported format；
 - 相同 Cache-only Load 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
 - Data miss 后相同 Network-capable Load 合并回源，不同 pixel target 或 scale 分流并共享 Network；
-- Data lookup/insert 错误透传，取消后的 Data 返回不启动 Decode 或后续写入；
+- Data lookup/insert 的普通错误报告后降级：读取失败回源，写入失败仍交付已解码结果；取消后的 Data 返回不启动 Decode 或后续写入；
 - pixelTarget nil 时静态图、GIF Poster 与 Frame 保留 displayScale；
 - ImageIO 原尺寸、pixel-target downsample、orientation、undersize 与像素准入；
 - GIF 循环、Session 隔离、重复取帧和帧 detach；

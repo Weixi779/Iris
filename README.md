@@ -135,6 +135,11 @@ UIKit 可使用 `NetworkImageView`，并通过 `AnimatedImageViewRenderer` 选�
 把它们配置为 Pipeline Cache facade 的入口。首个 beta 不提供默认 Memory/Disk
 Store；Store 的容量、淘汰、过期、并发安全和物理 Key 编码由接入方负责。
 
+Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍交付已解码图片。
+错误默认写入系统日志，也可通过 `ImagePipeline` 初始化参数 `onDataCacheFailure`
+接入工程日志；回调包含读写阶段、请求 URL 和原始错误，可能并发调用，不保证主线程。
+取消和解码失败仍会结束加载，直接调用 Cache 的读写及清理方法仍然抛错。
+
 ## 0.1 beta 范围
 
 首个 beta 已包含 cache-first 加载、网络与解码工作合并、ImageIO 静态图/GIF

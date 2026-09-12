@@ -185,12 +185,17 @@ flowchart TD
 | Image Store `nil` | miss，继续 Data Store |
 | Image Store admission rejection | 正常结果 |
 | Data Store `nil` | miss，继续 Provider/Network |
-| Data Store lookup `throw` | 原样失败，不伪装 miss |
+| Data Store lookup `throw` | 报告原始错误，继续 Provider/Network |
 | cached Data decode failure | 原样失败，不删除、不隐式回源 |
 | Network/decode failure | 不写任何 Cache |
-| Data Store insert `throw` | 不写 Image Cache，不交付成功结果 |
+| Data Store insert `throw` | 报告原始错误，继续 Image Cache 准入并交付成功结果 |
+| Data Store `CancellationError` | 保持取消，不回源、不报告缓存故障 |
 
 Data Store insert 是 `image(for:)` 的明确挂起点，不使用 fire-and-forget。Network Data 只在 Decode 成功后写入，避免持久化无法被当前 Decoder 链消费的 bytes。
+
+Pipeline 的 `onDataCacheFailure` 接收失败操作（read/write）、发起共享操作的请求 URL 和 Store 原始错误。不传回调时写入系统日志；传入时由工程负责记录。回调在实际执行读写的共享 Work 内同步调用，每次失败操作报告一次，不按 Consumer 重复报告；不同变体若实际执行了多次读写，则分别报告。回调可能并发执行，应快速返回，不保证主线程。
+
+降级只适用于 Pipeline 加载中的 Data Store 读写。直接调用 `ImageDataCache` 的 value、insert、removeValue、removeAll 仍然抛错；Store 自己也保留真实完成点和错误合同。一次故障不会让 Pipeline 永久禁用 Store。若普通 I/O 错误与任务取消同时发生，先报告实际错误，再通过 cancellation check 停止后续阶段；`CancellationError` 本身不作为缓存故障报告。
 
 Consumer 通过外层 Load Subscription 独立取消。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network 或 Decode Subscription；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode 或后续写入。已完成的物理写入不回滚。
 

@@ -49,6 +49,25 @@ struct ImageDataCacheTests {
         #expect(provider.callCount == 1)
     }
 
+    @Test("Direct cache operations preserve backing-store errors")
+    func directAPIPreservesFailures() async throws {
+        let cache = ImageDataCache(store: FailingImageDataStore())
+        let url = URL(string: "https://cdn.example.test/image.png")!
+
+        await #expect(throws: DirectCacheFailure.operation) {
+            _ = try await cache.value(for: url)
+        }
+        await #expect(throws: DirectCacheFailure.operation) {
+            try await cache.insert(Data([1]), for: url)
+        }
+        await #expect(throws: DirectCacheFailure.operation) {
+            try await cache.removeValue(for: url)
+        }
+        await #expect(throws: DirectCacheFailure.operation) {
+            try await cache.removeAll()
+        }
+    }
+
     @Test("removeAll clears every namespace in the configured Store")
     func removeAllClearsConfiguredStore() async throws {
         let store = TestImageDataStore<TestNamespacedURLCacheKey>()
@@ -90,5 +109,27 @@ struct ImageDataCacheTests {
         try await cache.insert(Data([1]), for: url)
 
         #expect(await store.keys() == [url.absoluteString])
+    }
+}
+
+private enum DirectCacheFailure: Error {
+    case operation
+}
+
+private struct FailingImageDataStore: ImageDataStoring {
+    func value(for key: String) async throws -> Data? {
+        throw DirectCacheFailure.operation
+    }
+
+    func insert(_ data: Data, for key: String) async throws {
+        throw DirectCacheFailure.operation
+    }
+
+    func removeValue(for key: String) async throws {
+        throw DirectCacheFailure.operation
+    }
+
+    func removeAll() async throws {
+        throw DirectCacheFailure.operation
     }
 }

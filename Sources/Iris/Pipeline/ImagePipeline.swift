@@ -14,6 +14,7 @@ public final class ImagePipeline: Sendable {
     private let decoders: [any ImageDecoding]
     private let imageCache: ImageCache?
     private let dataCache: ImageDataCache?
+    private let onDataCacheFailure: @Sendable (ImageDataCacheFailure) -> Void
     private let cachedImageWorkPool = WorkPool<
         CachedImageLoadWorkIdentity,
         CacheLookup<ImageContainer>
@@ -42,16 +43,25 @@ public final class ImagePipeline: Sendable {
     /// authentication or request headers. Incompatible scopes require stable
     /// namespaced keys or distinct physical stores or keyspaces; separate
     /// endpoint instances are not enough.
+    ///
+    /// Data-cache read failures fall back to Network; write failures preserve
+    /// the decoded result. Each failed operation is reported once through
+    /// `onDataCacheFailure`, or the system log when it is `nil`. The callback
+    /// runs synchronously on the shared work's execution context, may be called
+    /// concurrently, and should return promptly. Cancellation and decoding
+    /// errors remain terminal. Direct cache operations still throw errors.
     public init(
         networkProvider: any ImageNetworkProvider,
         decoders: [any ImageDecoding] = [ImageDecoder()],
         imageCache: ImageCache? = nil,
-        dataCache: ImageDataCache? = nil
+        dataCache: ImageDataCache? = nil,
+        onDataCacheFailure: (@Sendable (ImageDataCacheFailure) -> Void)? = nil
     ) {
         self.networkProvider = networkProvider
         self.decoders = decoders
         self.imageCache = imageCache
         self.dataCache = dataCache
+        self.onDataCacheFailure = onDataCacheFailure ?? ImageDataCacheFailure.log
     }
 
     public func image(for request: ImageRequest) async throws -> ImageContainer {
@@ -121,7 +131,15 @@ public final class ImagePipeline: Sendable {
                 try Task.checkCancellation()
 
                 if let dataCacheAccess {
-                    try await dataCacheAccess.insert(encodedData.data)
+                    do {
+                        try await dataCacheAccess.insert(encodedData.data)
+                    } catch {
+                        try reportDataCacheFailure(
+                            error,
+                            operation: .write,
+                            url: request.url
+                        )
+                    }
                     try Task.checkCancellation()
                 }
 
@@ -150,7 +168,14 @@ public final class ImagePipeline: Sendable {
         }
 
         try Task.checkCancellation()
-        guard let data = try await dataCache.value() else {
+        let cachedData: Data?
+        do {
+            cachedData = try await dataCache.value()
+        } catch {
+            try reportDataCacheFailure(error, operation: .read, url: request.url)
+            return .miss
+        }
+        guard let data = cachedData else {
             try Task.checkCancellation()
             return .miss
         }
@@ -167,6 +192,20 @@ public final class ImagePipeline: Sendable {
 
         try storePoster(from: container, using: imageCache)
         return .hit(container)
+    }
+
+    private func reportDataCacheFailure(
+        _ error: any Error,
+        operation: ImageDataCacheFailure.Operation,
+        url: URL
+    ) throws {
+        if error is CancellationError {
+            throw error
+        }
+        onDataCacheFailure(
+            ImageDataCacheFailure(operation: operation, url: url, error: error)
+        )
+        try Task.checkCancellation()
     }
 
     private func cachedImage(

@@ -309,33 +309,208 @@ struct ImagePipelineCacheTests {
         #expect(await provider.preparationCount == 2)
     }
 
-    @Test("A Data lookup error is preserved and never falls back to Network")
-    func dataLookupErrorDoesNotFallBack() async throws {
+    @Test("A Data lookup error is reported and falls back to Network")
+    func dataLookupErrorFallsBack() async throws {
+        let failures = CacheFailureRecorder()
         let dataStore = CacheDataStore<String>(
             data: nil,
-            lookupError: .lookup
+            lookupError: CacheTestFailure.lookup
         )
         let dataCache = ImageDataCache(
             keyProvider: StringCacheKeyProvider(),
             store: dataStore
         )
         let provider = CacheProvider(data: Data([0x01]))
-        let decoder = CacheDecoder(
-            outcome: .container(try posterContainer())
-        )
+        let expected = try posterContainer()
+        let decoder = CacheDecoder(outcome: .container(expected))
         let pipeline = ImagePipeline(
             networkProvider: provider,
             decoders: [decoder],
-            dataCache: dataCache
+            dataCache: dataCache,
+            onDataCacheFailure: failures.record
+        )
+        let request = try cacheRequest()
+
+        let container = try await pipeline.image(for: request)
+
+        #expect(container.image === expected.image)
+        #expect(await dataStore.valueCount == 1)
+        #expect(await provider.preparationCount == 1)
+        #expect(await provider.responseCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(failures.values.count == 1)
+        let failure = try #require(failures.values.first)
+        #expect(failure.operation == .read)
+        #expect(failure.url == request.url)
+        #expect(failure.error as? CacheTestFailure == .lookup)
+    }
+
+    @Test("Consumers sharing a failed Data read receive one failure report")
+    func sharedDataLookupFailureIsReportedOnce() async throws {
+        let failures = CacheFailureRecorder()
+        let keyCompared = CacheSignal()
+        let lookupStarted = CacheCountEvent(expectedCount: 1)
+        let releaseLookup = CacheSignal()
+        let dataStore = CacheDataStore<ObservedCacheKey>(
+            data: nil,
+            lookupError: CacheTestFailure.lookup,
+            lookupStarted: lookupStarted,
+            releaseLookup: releaseLookup
+        )
+        let pipeline = ImagePipeline(
+            networkProvider: CacheProvider(data: Data([0x01])),
+            decoders: [CacheDecoder(outcome: .container(try posterContainer()))],
+            dataCache: ImageDataCache(
+                keyProvider: ObservedCacheKeyProvider(comparisonObserved: keyCompared),
+                store: dataStore
+            ),
+            onDataCacheFailure: failures.record
+        )
+        let request = try cacheRequest()
+        let first = Task { try await pipeline.image(for: request) }
+        defer {
+            first.cancel()
+            releaseLookup.signal()
+        }
+        try await lookupStarted.wait()
+        let second = Task { try await pipeline.image(for: request) }
+        defer { second.cancel() }
+        try await keyCompared.wait()
+        releaseLookup.signal()
+
+        _ = try await first.value
+        _ = try await second.value
+
+        #expect(await dataStore.valueCount == 1)
+        #expect(failures.values.count == 1)
+        #expect(failures.values.first?.operation == .read)
+        #expect(failures.values.first?.error as? CacheTestFailure == .lookup)
+    }
+
+    @Test("Store cancellation remains terminal without a failure report", arguments: [
+        ImageDataCacheFailure.Operation.read,
+        ImageDataCacheFailure.Operation.write,
+    ])
+    func storeCancellationRemainsTerminal(
+        operation: ImageDataCacheFailure.Operation
+    ) async throws {
+        let failures = CacheFailureRecorder()
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            lookupError: operation == .read ? CancellationError() : nil,
+            insertError: operation == .write ? CancellationError() : nil
+        )
+        let provider = CacheProvider(data: Data([0x01]))
+        let decoder = CacheDecoder(outcome: .container(try posterContainer()))
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            imageCache: ImageCache(store: imageStore),
+            dataCache: ImageDataCache(store: dataStore),
+            onDataCacheFailure: failures.record
         )
 
-        await #expect(throws: CacheTestFailure.lookup) {
+        await #expect(throws: CancellationError.self) {
             _ = try await pipeline.image(for: cacheRequest())
         }
+
+        #expect(failures.values.isEmpty)
+        #expect(imageStore.insertCount == 0)
         #expect(await dataStore.valueCount == 1)
-        #expect(await provider.preparationCount == 0)
-        #expect(await provider.responseCount == 0)
-        #expect(await decoder.decodeCount == 0)
+        #expect(await dataStore.insertCount == (operation == .read ? 0 : 1))
+        #expect(await provider.preparationCount == (operation == .read ? 0 : 1))
+        #expect(await decoder.decodeCount == (operation == .read ? 0 : 1))
+    }
+
+    @Test("Cancellation during failure reporting stops recovery", arguments: [
+        ImageDataCacheFailure.Operation.read,
+        ImageDataCacheFailure.Operation.write,
+    ])
+    func cancellationDuringFailureReportingStopsRecovery(
+        operation: ImageDataCacheFailure.Operation
+    ) async throws {
+        let failures = CacheFailureRecorder()
+        let imageStore = CacheImageStore()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            lookupError: operation == .read ? CacheTestFailure.lookup : nil,
+            insertError: operation == .write ? CacheTestFailure.insert : nil
+        )
+        let provider = CacheProvider(data: Data([0x01]))
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [CacheDecoder(outcome: .container(try posterContainer()))],
+            imageCache: ImageCache(store: imageStore),
+            dataCache: ImageDataCache(store: dataStore),
+            onDataCacheFailure: { failure in
+                failures.record(failure)
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        )
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await pipeline.image(for: cacheRequest())
+        }
+
+        #expect(failures.values.count == 1)
+        #expect(failures.values.first?.operation == operation)
+        #expect(imageStore.insertCount == 0)
+        #expect(await provider.preparationCount == (operation == .read ? 0 : 1))
+        #expect(await dataStore.insertCount == (operation == .read ? 0 : 1))
+    }
+
+    @Test("Consumers sharing a failed Data write receive one failure report")
+    func sharedDataInsertFailureIsReportedOnce() async throws {
+        let failures = CacheFailureRecorder()
+        let networkKeyCompared = CacheSignal()
+        let insertStarted = CacheCountEvent(expectedCount: 1)
+        let releaseInsert = CacheSignal()
+        let dataStore = CacheDataStore<String>(
+            data: nil,
+            insertError: CacheTestFailure.insert,
+            insertStarted: insertStarted,
+            releaseInsert: releaseInsert
+        )
+        let provider = CacheProvider(
+            data: Data([0x01]),
+            identity: ImageNetworkRequestIdentity(
+                ObservedCacheNetworkIdentity(value: 1, comparisonObserved: networkKeyCompared)
+            )
+        )
+        let decoder = CacheDecoder(outcome: .container(try posterContainer()))
+        let pipeline = ImagePipeline(
+            networkProvider: provider,
+            decoders: [decoder],
+            dataCache: ImageDataCache(store: dataStore),
+            onDataCacheFailure: failures.record
+        )
+        let request = try cacheRequest()
+        let first = Task { try await pipeline.image(for: request) }
+        defer {
+            first.cancel()
+            releaseInsert.signal()
+        }
+        try await insertStarted.wait()
+        // Inner Network work is complete. The next comparison observes the
+        // second Consumer joining the outer load still awaiting its write.
+        networkKeyCompared.reset()
+        let second = Task { try await pipeline.image(for: request) }
+        defer { second.cancel() }
+        try await networkKeyCompared.wait()
+        releaseInsert.signal()
+
+        let firstResult = try await first.value
+        let secondResult = try await second.value
+
+        #expect(firstResult.image === secondResult.image)
+        #expect(await provider.preparationCount == 2)
+        #expect(await provider.responseCount == 1)
+        #expect(await decoder.decodeCount == 1)
+        #expect(await dataStore.insertCount == 1)
+        #expect(failures.values.count == 1)
+        #expect(failures.values.first?.operation == .write)
+        #expect(failures.values.first?.error as? CacheTestFailure == .insert)
     }
 
     @Test("A cached Decode failure is terminal and preserves caches")
@@ -491,17 +666,19 @@ struct ImagePipelineCacheTests {
         #expect(imageStore.insertCount == 0)
     }
 
-    @Test("A Data insert error prevents the Memory write and delivery")
-    func dataInsertErrorPreventsMemoryWrite() async throws {
+    @Test("A Data insert error is reported and preserves Memory write and delivery")
+    func dataInsertErrorPreservesSuccess() async throws {
+        let failures = CacheFailureRecorder()
+        let expected = try posterContainer()
         let imageStore = CacheImageStore()
         let dataStore = CacheDataStore<String>(
             data: nil,
-            insertError: .insert
+            insertError: CacheTestFailure.insert
         )
         let pipeline = ImagePipeline(
             networkProvider: CacheProvider(data: Data([0x01])),
             decoders: [
-                CacheDecoder(outcome: .container(try posterContainer())),
+                CacheDecoder(outcome: .container(expected)),
             ],
             imageCache: ImageCache(
                 keyProvider: StringCacheKeyProvider(),
@@ -510,14 +687,27 @@ struct ImagePipelineCacheTests {
             dataCache: ImageDataCache(
                 keyProvider: StringCacheKeyProvider(),
                 store: dataStore
-            )
+            ),
+            onDataCacheFailure: failures.record
         )
+        let request = try cacheRequest()
 
-        await #expect(throws: CacheTestFailure.insert) {
-            _ = try await pipeline.image(for: cacheRequest())
-        }
+        let container = try await pipeline.image(for: request)
+
+        #expect(container.image === expected.image)
         #expect(await dataStore.insertCount == 1)
-        #expect(imageStore.insertCount == 0)
+        #expect(await dataStore.storedData == nil)
+        #expect(imageStore.insertCount == 1)
+        #expect(failures.values.count == 1)
+        let failure = try #require(failures.values.first)
+        #expect(failure.operation == .write)
+        #expect(failure.url == request.url)
+        #expect(failure.error as? CacheTestFailure == .insert)
+
+        let cached = try await pipeline.image(for: request)
+        #expect(cached.image === expected.image)
+        #expect(await dataStore.insertCount == 1)
+        #expect(failures.values.count == 1)
     }
 
     @Test("Cancellation during Data insert prevents Memory write and delivery")
@@ -1164,8 +1354,8 @@ private final class SnapshotImageStore: ImageStoring, @unchecked Sendable {
 
 private actor CacheDataStore<Key: Hashable & Sendable>: ImageDataStoring {
     private var data: Data?
-    private let lookupError: CacheTestFailure?
-    private let insertError: CacheTestFailure?
+    private let lookupError: (any Error)?
+    private let insertError: (any Error)?
     private let lookupStarted: CacheCountEvent?
     private let releaseLookup: CacheSignal?
     private let lookupTaskCancellationObserved: CacheSignal?
@@ -1187,8 +1377,8 @@ private actor CacheDataStore<Key: Hashable & Sendable>: ImageDataStoring {
 
     init(
         data: Data?,
-        lookupError: CacheTestFailure? = nil,
-        insertError: CacheTestFailure? = nil,
+        lookupError: (any Error)? = nil,
+        insertError: (any Error)? = nil,
         lookupStarted: CacheCountEvent? = nil,
         releaseLookup: CacheSignal? = nil,
         lookupTaskCancellationObserved: CacheSignal? = nil,
@@ -1396,12 +1586,36 @@ private enum CacheTestFailure: Error, Equatable, Sendable {
     case insert
 }
 
+private final class CacheFailureRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failures: [ImageDataCacheFailure] = []
+
+    var values: [ImageDataCacheFailure] {
+        lock.lock()
+        defer { lock.unlock() }
+        return failures
+    }
+
+    func record(_ failure: ImageDataCacheFailure) {
+        lock.lock()
+        defer { lock.unlock() }
+        failures.append(failure)
+    }
+}
+
 private final class CacheSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var isSignalled = false
     private var continuations: [
         UUID: CheckedContinuation<Void, Never>
     ] = [:]
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        precondition(continuations.isEmpty)
+        isSignalled = false
+    }
 
     func signal() {
         lock.lock()
