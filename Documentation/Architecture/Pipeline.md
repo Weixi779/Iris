@@ -1,6 +1,6 @@
 # Image Pipeline 技术架构
 
-> 状态：Cache-first Pipeline、有序 Processor 与原图 `@1x` convenience 已落地。
+> 状态：Cache-first Pipeline、有序 Processor、批次预取与原图 `@1x` convenience 已落地。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation / Animation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
@@ -130,6 +130,8 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - Work 完成即移除 Entry，顺序调用会重新执行，Pipeline 不把 WorkPool 当缓存。
 
 ## Priority 与取消
+
+`prefetch(_:maxConcurrentRequestCount:)` 通过有限并发的结构化批次调用同一个 `image(for:)`。它复用所有 Cache/WorkPool 合同，取消只退出本批 Consumer；批次上限不限制其他 Pipeline 请求。详见[预取合同](Prefetching.md)。
 
 首版不在 Request 中加入 priority。新 Entry 读取创建它的 Swift Task priority；运行中的动态提升尚未承诺。
 

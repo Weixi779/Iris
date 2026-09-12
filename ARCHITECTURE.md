@@ -319,6 +319,8 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 
 ### Work Pool 的并发边界
 
+首版预取以 `ImagePipeline.prefetch` 提供有限并发、可等待和可取消的批次；每批去重并返回逐张结果，复用现有 Load 路径。并发上限只属于该批次，不改变 WorkPool 或整个 Pipeline 的调度合同。详见[预取合同](Documentation/Architecture/Prefetching.md)。
+
 Iris 当前只实现一种泛型 Work Pool，并由 Pipeline 持有五个类型化实例：Cached Image Load、Network-capable Image Load、Network、Decode 与 Process。它们共享实现，但不共享 Key、Value 或阶段语义。
 
 Work Pool 并非无状态组件。只要支持工作合并，就必然维护正在执行的 `Key -> Work` 映射、Consumer 订阅、底层任务引用、优先级以及完成和取消时的清理状态。Iris 的决定是用 Actor 隔离这些状态，而不是使用 `NSLock`、`os_unfair_lock` 或让调用方负责同步。

@@ -11,7 +11,7 @@ Iris 是一个面向 Swift 6.2 的 Apple 平台网络图片库。它使用 async
 
 | Product | 职责 |
 | --- | --- |
-| `Iris` | Core Request、默认网络、ImageIO 静态图/GIF 解码、有序加工、Pipeline 与工作合并 |
+| `Iris` | Core Request、默认网络、ImageIO 静态图/GIF 解码、有序加工、批次预取与工作合并 |
 | `IrisCache` | Cache Key、Store 合同、默认 LRU 内存/磁盘缓存与配置入口 |
 | `IrisPresentation` | SwiftUI/UIKit 加载 Host、静态默认展示与 Renderer 边界 |
 | `IrisAnimation` | 可选的动画播放、Timeline、Player 与 animated Renderer |
@@ -198,16 +198,41 @@ Processor identifier 和原始错误的 `ImageProcessingError`；取消仍按取
 SwiftUI/UIKit 可以把这个 request 传给现有的 resolved-request 展示入口。
 同 URL 改变加工链会重新加载。
 
+## 预取
+
+通过同一个 Pipeline 预热后续页面需要的图片：
+
+```swift
+let task = Task {
+    try await pipeline.prefetch(requests, maxConcurrentRequestCount: 2)
+}
+let results = try await task.value
+for result in results {
+    if case let .failure(error) = result.result {
+        print("Prefetch failed:", result.request.url, error)
+    }
+}
+// 页面需求改变时，可以在任务完成前调用 task.cancel()。
+```
+
+每批按完整 Request 去重，返回顺序与第一次出现的顺序一致。单张失败会记入结果，
+其他图片继续；批次取消会停止排队并取消本批 Consumer，可见请求的共享工作仍保留。
+并发上限作用于当前批次，默认 2，不是整个 Pipeline 的全局上限。
+
+预取会走解码和加工链，按配置预热 Image/Data Cache；没有配置缓存时不保证后续复用，
+成功加载也不保证缓存一直驻留。返回值不保留加载得到的图片。详见[预取合同](Documentation/Architecture/Prefetching.md)。
+
 ## 已发布的 0.1 beta 范围
 
 首个 beta 已包含 cache-first 加载、网络与解码工作合并、ImageIO 静态图/GIF
 解码、SwiftUI/UIKit 静态展示，以及可选动画播放。
 
-已发布的 `0.1.0-beta.1` 不包含以下能力；默认缓存与 Processor 已在当前开发分支补齐：
+已发布的 `0.1.0-beta.1` 不包含以下能力；默认缓存、Processor 与批次预取已在当前开发分支补齐：
 
 - 默认 Memory/Disk Cache Store；
 - SVG、QOI 等额外格式及格式插件注册表；
 - Image Processor；
+- 批次图片预取；
 - Progress、Profiler 与公开事件流；
 - Retry、placeholder、transition 和自动 View 尺寸测量；
 - 视频加载与播放。
