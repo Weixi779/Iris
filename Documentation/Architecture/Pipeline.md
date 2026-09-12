@@ -1,6 +1,6 @@
 # Image Pipeline 技术架构
 
-> 状态：Pipeline 与 `ImageRequest(url:)` 原图 `@1x` convenience 已落地。
+> 状态：Cache-first Pipeline、有序 Processor 与原图 `@1x` convenience 已落地。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation / Animation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
@@ -9,17 +9,19 @@
 ## 公共入口
 
 ```swift
-public struct ImageRequest: Sendable {
+public struct ImageRequest: Hashable, Sendable {
     public let url: URL
     public let pixelTarget: PixelSize?
     public let displayScale: CGFloat
+    public let processors: [ImageProcessor]
 
-    public init(url: URL)
+    public init(url: URL, processors: [ImageProcessor] = [])
 
     public init(
         url: URL,
         pixelTarget: PixelSize? = nil,
-        displayScale: CGFloat
+        displayScale: CGFloat,
+        processors: [ImageProcessor] = []
     ) throws(ImageRequestError)
 }
 
@@ -28,7 +30,8 @@ public final class ImagePipeline: Sendable {
         networkProvider: any ImageNetworkProvider,
         decoders: [any ImageDecoding] = [ImageDecoder()],
         imageCache: ImageCache? = nil,
-        dataCache: ImageDataCache? = nil
+        dataCache: ImageDataCache? = nil,
+        onDataCacheFailure: (@Sendable (ImageDataCacheFailure) -> Void)? = nil
     )
 
     public func image(for request: ImageRequest) async throws -> ImageContainer
@@ -40,6 +43,7 @@ public final class ImagePipeline: Sendable {
 - `url` 是已经解析完成的最终资源 URL；
 - `pixelTarget` 是可选的正整数最大像素边界，不是精确输出尺寸；输出可以更小，但不能超过任一边；内置 Raster Decoder 保持宽高比且不放大，Vector Decoder 可以在边界内按目标栅格化；
 - `displayScale` 是已经解析完成的具体倍率，即使 pixel target 为空也保留；
+- `processors` 是有序静态图片加工数组，默认空；其稳定身份参与请求判等、最终缓存与完整 Load 合并。`pixelTarget` 约束解码阶段，后续变换的几何和倍率由 Processor 负责；
 - `ImageRequest(url:)` 是无环境的确定性 convenience：保持原始像素并使用 `@1x` representation；它不代表自动选择当前屏幕倍率；
 - 直接调用 Core 时，调用方提供最终 pixel target，不把 point-size 意图交给 Decoder；
 - 非法 PixelSize 在 PixelSize 构造时拒绝，非法 scale 在 Request 构造时拒绝；
@@ -58,14 +62,15 @@ ImagePipeline
 ├── WorkPool<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
 ├── WorkPool<NetworkImageLoadWorkIdentity, ImageContainer>
 ├── WorkPool<ImageNetworkRequestIdentity, EncodedImageData>
-└── WorkPool<DecodeWorkIdentity, ImageContainer>
+├── WorkPool<DecodeWorkIdentity, ImageContainer>
+└── WorkPool<ProcessWorkIdentity, ImageContainer>
 ```
 
-Pipeline 使用引用语义，但不是 Actor。四个 WorkPool Actor 分别拥有 Cache-only Load、Network-capable Load、Network 与 Decode 的进行中状态，实际读取、网络和解码工作都在 Actor 隔离域外执行。
+Pipeline 使用引用语义，但不是 Actor。五个 WorkPool Actor 分别拥有 Cache-only Load、Network-capable Load、Network、Decode 与 Process 的进行中状态，实际读取、网络、解码和加工工作都在 Actor 隔离域外执行。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 拥有的、可选且配置完成的 `final class` facade。Pipeline 只依赖它们的 request-facing 语义与 package-only access snapshot；Key Provider、Store 合同、configured endpoint construction、状态、算法和 I/O 属于 `IrisCache`。Pipeline 不导入 `IrisCache`，也不拆解 Store 层级或热改 Cache 配置。
 
-一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、未来 Processor 以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Provider 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
+一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、有序 Processor 以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Provider 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
 
 一个 Data Cache endpoint 与其 backing logical keyspace 是一个 encoded-resource compatibility domain。Pipeline 在调用 Provider 准备 Token、Header 或认证上下文之前查询它；共享 endpoint 或物理 keyspace 即表示相同 Data Key 对相关 Provider 与账号 scope 都能安全复用。若同一 URL 可能因 scope 不同而返回不同 bytes，组合者必须使用稳定 namespaced Data Key 或不同 Store。
 
@@ -85,7 +90,7 @@ image(for: ImageRequest)
     → Cached Image Load WorkPool
     → Image Cache recheck
     → Data Store lookup
-    → hit: create one EncodedDataWorkIdentity → Decode WorkPool
+    → hit: create one EncodedDataWorkIdentity → Decode WorkPool → Process if requested
     → miss: finish Cache-only Work
 → per-Consumer provider.request(for: url)
 → Network-capable Image Load WorkPool
@@ -94,6 +99,7 @@ image(for: ImageRequest)
   → EncodedImageData(Data + one snapshot token)
   → Decode WorkPool → ordered Decoder fallback
   → Data Cache insert, when configured
+  → Process WorkPool, when processors are present
   → poster: Image Cache insert / animated: skip Image Cache
 → ImageContainer
 ```
@@ -102,29 +108,32 @@ image(for: ImageRequest)
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 
-四个 WorkPool 都只保留进行中的 Entry。结果缓存完全属于 Cache endpoint，WorkPool 不承担顺序请求的终态复用。
+五个 WorkPool 都只保留进行中的 Entry。结果缓存完全属于 Cache endpoint，WorkPool 不承担顺序请求的终态复用。
+
+Processor 失败时，已经写入的有效 encoded Data 保留，Image Cache 不准入，加载失败；取消不包装为 processing 错误。非空加工链明确拒绝动画输入与系统可识别的动画输出，空链保持原动画合同。详见[加工合同](Processing.md)。
 
 Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码为 `.animated` 时仍可以写入 encoded Data Cache，但整个结果跳过 Image Cache，不把 `container.image` 冒充为完整动画终态。Image Cache endpoint 同时拒绝系统能够识别的动态 Platform Image，Store conformer 则负责 opaque 自定义表示的 static-only 合同。
 
 ## 合并语义
 
-- Cached Image Load 根据 Data Cache access、可选 Image Cache access、pixel target 与 display scale 合并完整 Cache-only read → Decode；
-- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access、pixel target 与 display scale 合并回源链路；
+- Cached Image Load 根据 Data Cache access、可选 Image Cache access、pixel target、display scale 与有序 Processor identities 合并完整 Cache-only read → Decode → Process；
+- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access、pixel target、display scale 与有序 Processor identities 合并回源链路；
 - Network 只根据 `ImageNetworkRequestIdentity` 合并；pixel target 与 displayScale 不参与网络身份；
 - Decode 根据 encoded snapshot、pixel target 与 displayScale 合并；URL 不重复进入 Decode Key；
+- Process 根据 Decode Work Identity 与有序 Processor identities 合并整条加工链，不共享部分前缀；
 - Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
 - 同一 URL 的不同 pixel target/scale 可以共享网络 Data，但必须独立 Decode；
 - 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
 - Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Pool，且配置不可变；
 - Provider preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
-- 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale；
+- 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale + Processor identities；
 - Work 完成即移除 Entry，顺序调用会重新执行，Pipeline 不把 WorkPool 当缓存。
 
 ## Priority 与取消
 
 首版不在 Request 中加入 priority。新 Entry 读取创建它的 Swift Task priority；运行中的动态提升尚未承诺。
 
-公开 Consumer 独立订阅当前外层 Load Work。最后一个 Consumer 离开时，外层 Work 取消当前 Data Store、Network 或 Decode Subscription；只有相应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。同步 Image Store 和 ImageIO 工作只能在调用/阶段边界协作式观察取消。
+公开 Consumer 独立订阅当前外层 Load Work。最后一个 Consumer 离开时，外层 Work 取消当前 Data Store、Network、Decode 或 Process Subscription；只有相应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。同步 Image Store、ImageIO 和自定义像素工作只能在调用/阶段边界协作式观察取消。
 
 ## 非目标
 

@@ -161,19 +161,3 @@ package struct ImageDataCacheAccess: Sendable {
         try await removeValueOperation()
     }
 }
-
-private extension PlatformImage {
-    var isStandardPlatformAnimation: Bool {
-        #if canImport(UIKit)
-        images != nil
-        #elseif canImport(AppKit)
-        representations.contains { representation in
-            guard let bitmap = representation as? NSBitmapImageRep else {
-                return false
-            }
-            let frameCount = bitmap.value(forProperty: .frameCount) as? NSNumber
-            return (frameCount?.intValue ?? 1) > 1
-        }
-        #endif
-    }
-}

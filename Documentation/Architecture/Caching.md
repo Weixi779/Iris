@@ -17,7 +17,7 @@
 - 内存默认预算 64 MiB，按插入时记录的 bitmap 字节计算，命中更新 LRU；零预算不准入图片。无法确定 raster 成本的图片不准入。该预算不代表进程总内存，也不计对象开销。
 - 磁盘由调用方显式提供独占目录，默认软预算 256 MiB；占用超过 95% 时按 LRU 清理到 90%。按临时文件的实际分配成本检查准入，超大候选不会替换旧值；临时分配和失败后的残留占用可能超过预算。
 - TTL 从最近一次成功写入计时，TTI 从最近一次成功读写计时，二者均可选，默认关闭。配置跟随实例；启动、读取和写入时按需清理，不添加定时器或应用生命周期监听。
-- Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target 与 display scale。不兼容的账号、Provider 或解码配置由不同缓存实例和目录隔离。
+- Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target、display scale 与有序 Processor identifiers。不兼容的账号、Provider 或解码配置由不同缓存实例和目录隔离。
 - 构造函数等待磁盘启动恢复完成；失败时调用 `onDiskInitializationFailure` 或写系统日志，然后提供只有内存的组合。任务取消仍抛出，不伪装成初始化成功。
 - `diskUsage` 等待此前 Store 操作，返回磁盘索引记录的 resident 文件分配空间；不含 marker、目录和临时文件，没有初始化成功的磁盘 Store 时返回 `nil`。它是最近观测值，不是实时目录扫描；恢复失败时保留最后一份观测。
 - `removeAll()` 先清内存，再等待磁盘清理；失败向调用者抛出，已完成的清理不回滚，也不取消在途加载。直接访问两个 facade 的管理 API 同样保留原始错误。
@@ -61,7 +61,7 @@ Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安�
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
-一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。把同一 endpoint 交给多个 Pipeline，就是组合者对上述兼容性的追认；仅创建不同 endpoint 只隔离进程内 Work Identity，不能隔离共享 Store 中的相同物理 Key。
+一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。把同一 endpoint 交给多个 Pipeline，就是组合者对上述兼容性的追认；仅创建不同 endpoint 只隔离进程内 Work Identity，不能隔离共享 Store 中的相同物理 Key。
 
 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Data Cache 查询发生在 Provider 准备 Token、Header、签名或其他认证上下文之前；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都对应可互换的 encoded bytes。若同一 URL 在不同 scope 下可能返回不同 bytes，必须使用稳定 namespaced Data Key 或不同 Store；创建不同 endpoint 只隔离 Work Identity，不能隔离相同物理 Key。
 
@@ -124,19 +124,19 @@ ImageCacheKey<ResourceKey>
 = ResourceKey
 + pixelTarget
 + displayScale
-+ future ordered Processor identities
++ ordered Processor identifiers
 ```
 
 - Memory-only 组合中的 Resource Key 只需在 configured cache 生命周期内保持稳定的值语义。
 - 与持久 Store 组合时，Key Provider 必须让同一领域输入跨进程产生相同的 Resource Key 值；进程 UUID、`ObjectIdentifier`、临时 Work Identity 等进程内身份不满足这项合同。
 - 持久 Store 负责把完整 Key 稳定编码为 backend 的物理位置，不得持久化 `hashValue`。默认文件实现可以对稳定编码后的 bytes 使用 SHA-256 生成文件名，但 SHA-256 不是资源身份本身。
 - 默认 Key Provider 使用完整最终 URL，保留 path、query 与 CDN 尺寸参数。
-- Image Cache 总由 Iris 追加已规范化的 pixel target 与 display scale；Data Cache Key 不包含这些输出语义。
+- Image Cache 总由 Iris 追加已规范化的 pixel target、display scale 与有序 Processor identifier 数组；Data Cache Key 不包含这些输出语义。
 - Cache access identity 保留 endpoint scope、具体 Key 类型和值相等性，但不持久，也不充当物理 Key。
 - Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder、Processor 或 Provider / 账号 / 资源 scope 兼容。
 - Data Cache Key 只在所属 encoded-resource compatibility domain 内有意义；它不会自动包含 Provider 的账号、认证或 Header scope。
 
-Pipeline 使用四个独立 Work Identity：
+Pipeline 使用五个独立 Work Identity：
 
 ```text
 Cached Image Load
@@ -145,6 +145,7 @@ Cached Image Load
     + ImageCacheAccessIdentity?
     + pixelTarget
     + displayScale
+    + ordered Processor identifiers
 
 Network-capable Image Load
 └── NetworkImageLoadWorkIdentity
@@ -153,12 +154,16 @@ Network-capable Image Load
     + ImageCacheAccessIdentity?
     + pixelTarget
     + displayScale
+    + ordered Processor identifiers
 
 Network
 └── ImageNetworkRequestIdentity
 
 Decode
 └── EncodedDataWorkIdentity + pixelTarget + displayScale
+
+Process
+└── DecodeWorkIdentity + ordered Processor identifiers
 ```
 
 Cache Key/access identity 不能单独授权 Network 或 Decode 合并。Network 只信任 Provider 给出的 Request Identity；Decode 只信任某次不可变 Data snapshot 创建的 `EncodedDataWorkIdentity`。Data Store 的每次独立命中都生成新 snapshot token，相同 Cache-only Work 的 Consumer 才共享该 token。
@@ -188,13 +193,14 @@ flowchart TD
     Race -- "no" --> Network["Network Pool"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
 
     Decode --> Origin{"Source origin"}
-    Origin -- "Data Cache" --> Admission{"animation"}
-    Origin -- "Network" --> StoreData["await Data Cache insert<br/>if configured"] --> Admission
+    Origin -- "Data Cache" --> Process["Process if requested"]
+    Origin -- "Network" --> StoreData["await Data Cache insert<br/>if configured"] --> Process
+    Process --> Admission{"animation"}
     Admission -- "poster" --> StoreImage["Image Cache insert"] --> Return
     Admission -- "animated" --> Return
 ```
 
-没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale。不建立独立 Data Read WorkPool：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
+没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale + Processor identifiers。不建立独立 Data Read WorkPool：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
 
 ## 错误与取消
 
@@ -206,18 +212,21 @@ flowchart TD
 | Data Store lookup `throw` | 报告原始错误，继续 Provider/Network |
 | cached Data decode failure | 原样失败，不删除、不隐式回源 |
 | Network/decode failure | 不写任何 Cache |
-| Data Store insert `throw` | 报告原始错误，继续 Image Cache 准入并交付成功结果 |
+| Data Store insert `throw` | 报告原始错误，继续加工，成功后准入 Image Cache 并交付 |
+| Processor failure | 保留已写入的 encoded Data，不准入 Image Cache，返回加工错误 |
 | Data Store `CancellationError` | 保持取消，不回源、不报告缓存故障 |
 
-Data Store insert 是 `image(for:)` 的明确挂起点，不使用 fire-and-forget。Network Data 只在 Decode 成功后写入，避免持久化无法被当前 Decoder 链消费的 bytes。
+Data Store insert 是 `image(for:)` 的明确挂起点，不使用 fire-and-forget。Network Data 在 Decode 成功后、Process 之前写入，避免持久化无法被当前 Decoder 链消费的 bytes，同时保留加工失败后的原图复用能力。
 
 Pipeline 的 `onDataCacheFailure` 接收失败操作（read/write）、发起共享操作的请求 URL 和 Store 原始错误。不传回调时写入系统日志；传入时由工程负责记录。回调在实际执行读写的共享 Work 内同步调用，每次失败操作报告一次，不按 Consumer 重复报告；不同变体若实际执行了多次读写，则分别报告。回调可能并发执行，应快速返回，不保证主线程。
 
 降级只适用于 Pipeline 加载中的 Data Store 读写。直接调用 `ImageDataCache` 的 value、insert、removeValue、removeAll 仍然抛错；Store 自己也保留真实完成点和错误合同。一次故障不会让 Pipeline 永久禁用 Store。若普通 I/O 错误与任务取消同时发生，先报告实际错误，再通过 cancellation check 停止后续阶段；`CancellationError` 本身不作为缓存故障报告。
 
-Consumer 通过外层 Load Subscription 独立取消。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network 或 Decode Subscription；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode 或后续写入。已完成的物理写入不回滚。
+Consumer 通过外层 Load Subscription 独立取消。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network、Decode 或 Process Subscription；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode、Process 或后续写入。已完成的物理写入不回滚。
 
 ## 动画准入
+
+以下为无加工链的默认路径；非空加工链明确拒绝动画，不生成静态加工结果。
 
 ```text
 .poster
@@ -240,7 +249,7 @@ Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示�
 - 高层 `ImageCache` protocol 或可热改 Cache Config；
 - 独立 Data Read/Write WorkPool、Cache Stage 或带 `level` 的 Store 数组；
 - best-effort/write-behind、stale refresh、corrupt-entry 自动修复或隐式回源；
-- compatible-size hit、跨 Pipeline Cache I/O 合并或 Processor 的最终缓存语义；
+- compatible-size hit、跨 Pipeline Cache I/O 合并、加工中间结果缓存或公共前缀共享；
 - `v0.1.0-beta.1` 不提供公共 Profiler/Event 模型与指标持久化。
 
 只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；默认 Memory/Disk Store 直接在 `IrisCache` 中实现。只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。

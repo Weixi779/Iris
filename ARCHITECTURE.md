@@ -74,7 +74,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 对外边界首先保证可替换；未来引入观测时，不应要求具体实现绑死 Pipeline。
 - `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期与 I/O；未来的细粒度观测也归属于 Store，但 Store 不认识 `ImageRequest`。
 - `Iris` 中的 `ImageCache` 与 `ImageDataCache` 是 request-facing `final class` facade。`IrisCache` 提供 Key Provider、Store 合同与 configured endpoint construction，通过 `Iris` 的 package-only port 将实现绑定为一个 scope；Pipeline 只持有配置完成的 facade。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol。
-- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、未来 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
+- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
 - 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
 - 两类 Cache endpoint 的 Resource Key namespace 都只隔离 keyed access；共享同一 configured Store 同时表示共享 `removeAll` 的 bulk-clear domain。需要独立清空时必须使用不同 Store，或由具体 Store 自己拥有 namespace/物理目录及其清理范围。
 - 两类缓存都保留可定制的 Key，但 Value 由 Iris 固定：一级图片缓存固定为最终可展示的 `PlatformImage`，二级数据缓存固定为原始 encoded `Data`。用户不能将 Value 替换为 `ImageContainer` 或其他业务模型。
@@ -93,13 +93,13 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 
 默认缓存由 `IrisCache` 自己拥有内存 LRU、文件系统边界、磁盘索引和串行 I/O，不依赖 Latte。Latte 仅作为设计参考，完整缓存仍可通过现有 Store 合同替换。默认磁盘初始化失败会报告并退回内存组合，加载时的读写失败由 Pipeline 报告并降级；主动清理保留失败结果。
 
-具体的 Store/endpoint 合同、四个 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
+具体的 Store/endpoint 合同、五个 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
 
 ## 请求与网络
 
 Iris 的顶层图片来源是 `URL`，而不是调用方预先构造的 `URLRequest`。`URL` 表达要加载的图片资源；最终 `URLRequest` 是网络层根据资源和当前运行环境生成的执行产物。
 
-`ImageRequest` 是公开加载入口，只保存调用方已经解析完成的结果意图：最终 URL、可选的 `pixelTarget` 与 `displayScale`。`pixelTarget` 是正整数像素表示的最大输出边界，不是精确输出尺寸；输出可以更小，但不能超过任一边。内置 Raster Decoder 保持源宽高比且不放大，Vector Decoder 可以在边界内按目标栅格化。`pixelTarget == nil` 表示保留源像素，`displayScale` 仍独立决定最终 `PlatformImage` 的逻辑尺寸。
+`ImageRequest` 是公开加载入口，只保存调用方已经解析完成的结果意图：最终 URL、可选的 `pixelTarget`、`displayScale` 与有序 `processors`。`pixelTarget` 是正整数像素表示的最大输出边界，不是精确输出尺寸；输出可以更小，但不能超过任一边。内置 Raster Decoder 保持源宽高比且不放大，Vector Decoder 可以在边界内按目标栅格化。`pixelTarget == nil` 表示保留源像素，`displayScale` 仍独立决定最终 `PlatformImage` 的逻辑尺寸。
 
 无 UI 环境的 Core convenience `ImageRequest(url:)` 明确定义为“保持原始像素、`@1x` representation”，不猜测全局主屏幕。SwiftUI/UIKit URL convenience 从实际 Environment/Trait 取得 scale，把可选 point target 逐边按 `ceil(target × displayScale)` 解析一次，再构造只含最终 `pixelTarget` 与独立 `displayScale` 的 Core Request。环境 scale 改变会形成新的 pixel target、display scale 与 Load identity。Request 不携带原始 point target、Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
@@ -226,6 +226,7 @@ CachedImageLoadWorkIdentity
 + ImageCacheAccessIdentity?
 + pixelTarget
 + displayScale
++ ordered Processor identifiers
 
 NetworkImageLoadWorkIdentity
 = ImageNetworkRequestIdentity
@@ -233,11 +234,12 @@ NetworkImageLoadWorkIdentity
 + ImageCacheAccessIdentity?
 + pixelTarget
 + displayScale
++ ordered Processor identifiers
 ```
 
-`CachedImageLoadWorkIdentity` 只在配置 Data Cache 时存在，共享 Cache-only read → Decode；`NetworkImageLoadWorkIdentity` 独立组合本次实际配置的 Cache access，共享回源、Decode 与回写。仅配置 Image Cache 时不存在 Cached Load，但 Network Identity 仍包含 Image Cache access。不同 pixel target 或 display scale 的 Load 仍可在内部共享同一 Network Work。
+`CachedImageLoadWorkIdentity` 只在配置 Data Cache 时存在，共享 Cache-only read → Decode → Process；`NetworkImageLoadWorkIdentity` 独立组合本次实际配置的 Cache access，共享回源、Decode、Process 与回写。仅配置 Image Cache 时不存在 Cached Load，但完整 Load Identity 仍包含 Image Cache access。不同 pixel target、display scale 或加工链的 Load 仍可在内部共享同一 Network Work。
 
-两个 Load Identity 都只服务当前 Pipeline 中进行中的工作，不是持久图片身份或 Cache Key。未配置 Cache 时，Network-capable Identity 自然退化为 Network Request Identity + pixel target + display scale。
+两个 Load Identity 都只服务当前 Pipeline 中进行中的工作，不是持久图片身份或 Cache Key。未配置 Cache 时，Network-capable Identity 自然退化为 Network Request Identity + pixel target + display scale + Processor identifiers。
 
 ### ImageContainer 与 ImageAnimation
 
@@ -276,13 +278,13 @@ Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Con
 
 ### ImageProcessor
 
-ImageProcessor 如果继续存在，负责基础 `ImageContainer` 产生后的像素变换，例如裁切、圆角或滤镜。为了目标内存尺寸而进行的 source-aware downsample 或 Vector 栅格化属于 Decoder，不由普通 Processor 在完整解码后补做。
+`ImageProcessor` 是包含稳定 identifier 与异步操作的值类型，负责解码之后的静态图片变换。请求持有有序数组，空链跳过加工。为了目标内存尺寸而进行的 source-aware downsample 或 Vector 栅格化继续属于 Decoder。
 
-Processor 的逻辑身份需要能够参与缓存 Key；具体操作可以在内部与 Decode 融合执行，但物理融合不能抹掉两者不同的结果语义。
+Processor identifier 必须包含所有结果参数，顺序参与 Image Cache Key、完整 Load Identity 与独立 Process Work Identity。操作不能修改共享输入图片；公共入口不预设裁切、圆角或滤镜集合。
 
-动态图片与 Processor 的兼容性必须明确；不支持时不能静默退化为静态结果。
+非空加工链拒绝动画输入与系统可识别的动画输出，不能静默退化成静态结果。空链保留完整动画语义。加工失败保留已经写入的原始 Data，停止后续加工且不准入 Image Cache。
 
-ImageProcessor 是否继续作为独立公共插槽、它与 Decoder 的阶段边界，以及动态图片的处理语义尚未由当前 V1 需求冻结。
+具体身份、错误与取消合同见[图片加工](Documentation/Architecture/Processing.md)。
 
 ### 不设计 ImageRepresentation
 
@@ -298,13 +300,13 @@ ImageProcessor 是否继续作为独立公共插槽、它与 Decoder 的阶段�
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
   - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Work Pool；
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
-  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Provider / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与未来 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
+  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Provider / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
 - 派生 Work Identity 只组合对应阶段所需的基础身份与结果语义：
-  - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + pixelTarget + displayScale`；
-  - `NetworkImageLoadWorkIdentity = ImageNetworkRequestIdentity + ImageDataCacheAccessIdentity? + ImageCacheAccessIdentity? + pixelTarget + displayScale`；
+  - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
+  - `NetworkImageLoadWorkIdentity = ImageNetworkRequestIdentity + ImageDataCacheAccessIdentity? + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
   - `DecodeWorkIdentity = EncodedDataWorkIdentity + pixelTarget + displayScale`；
-  - 未来 `ProcessWorkIdentity` 由上游临时 Work Identity 与 Processor 结果语义构造。
+  - `ProcessWorkIdentity = DecodeWorkIdentity + ordered Processor identifiers`，合并整条加工链。
   这些 Work Identity 整体都不可持久化，也不能代替 Cache Key。
 - 二级 Store 的每次独立命中都由拥有该读取的 producer 签发新的 `EncodedDataWorkIdentity`；只有同一原子 snapshot revision 或明确共享的读取 operation 才能复用 Identity，单独的 Data Cache Key 永远不能授权 Decode Work 合并。
 - 用户提供的资源 Id 或缓存 Key 只能参与持久数据或图片身份，不能声明两个网络执行等价，也不能伪造 encoded snapshot 相等。
@@ -317,7 +319,7 @@ ImageProcessor 是否继续作为独立公共插槽、它与 Decoder 的阶段�
 
 ### Work Pool 的并发边界
 
-Iris 当前只实现一种泛型 Work Pool，并由 Pipeline 持有四个类型化实例：Cached Image Load、Network-capable Image Load、Network 与 Decode。未来只在 Processor 出现真实独立工作边界时再增加对应 Pool。它们共享实现，但不共享 Key、Value 或阶段语义。
+Iris 当前只实现一种泛型 Work Pool，并由 Pipeline 持有五个类型化实例：Cached Image Load、Network-capable Image Load、Network、Decode 与 Process。它们共享实现，但不共享 Key、Value 或阶段语义。
 
 Work Pool 并非无状态组件。只要支持工作合并，就必然维护正在执行的 `Key -> Work` 映射、Consumer 订阅、底层任务引用、优先级以及完成和取消时的清理状态。Iris 的决定是用 Actor 隔离这些状态，而不是使用 `NSLock`、`os_unfair_lock` 或让调用方负责同步。
 
@@ -407,12 +409,10 @@ WorkPool
 
 ## 仍待后续讨论
 
-- `IrisCache` 的默认 Memory/Disk Store、稳定物理 Key 编码、具体淘汰算法与完整观测事件；
-- Processor 结果语义进入最终 Image Cache Key 的具体编码；不同 Pipeline 只有在结果语义及 Provider / 账号 / 资源 scope 都兼容时才可共享同一 endpoint/keyspace；
-- Process 等尚未实施的下游工作合并 Key、阶段边界和 Consumer 状态机；
+- 缓存的其他淘汰策略与完整观测事件；
 - Task Pool 的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
-- Processor 作用于动态图片时的语义、缓存身份与不支持策略；
+- 动态图片的逐帧加工支持；当前非空加工链明确拒绝动画；
 - placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等当前展示 checkpoint 之外的外观 API；
 - 未来版本是否基于真实 Consumer 增加额外 Decoder，以及内置哪些 Processor 与缓存实现。
 

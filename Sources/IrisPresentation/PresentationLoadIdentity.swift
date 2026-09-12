@@ -14,12 +14,14 @@ struct PresentationLoadIdentity: Hashable {
     private let url: URL
     private let pixelTarget: PixelSize?
     private let displayScale: CGFloat
+    private let processorIdentifiers: [String]
 
     init(pipeline: ImagePipeline, request: ImageRequest) {
         self.pipeline = ObjectIdentifier(pipeline)
         url = request.url
         pixelTarget = request.pixelTarget
         displayScale = request.displayScale
+        processorIdentifiers = request.processorIdentifiers
     }
 }
 

@@ -199,7 +199,7 @@ Pipeline 在 Host 构造时注入并保持不变。首个 checkpoint 不增加�
 
 ### URL 意图与 displayScale
 
-Core `ImageRequest` 是已解析的 Pipeline 请求：只保存可选的最终 `pixelTarget` 与独立的 `displayScale`，不保存 point target，也不猜测屏幕或 UI 环境。`ImageRequest(url:)` 是无 pixel target 的确定性 convenience，表示保留原始像素并以 `@1x` 构造 PlatformImage。
+Core `ImageRequest` 是已解析的 Pipeline 请求：保存可选的最终 `pixelTarget`、独立的 `displayScale` 与有序 `processors`，不保存 point target，也不猜测屏幕或 UI 环境。`ImageRequest(url:)` 是无 pixel target 的确定性 convenience，表示保留原始像素并以 `@1x` 构造 PlatformImage。
 
 Presentation 的 URL convenience 保存 `URL + optional point target` 意图，由具体展示环境解析 scale 后再构造 Core Request：
 
@@ -227,7 +227,7 @@ new request
 → only current result may update UI
 ```
 
-- 两端使用相同的 `PresentationLoadIdentity = ObjectIdentifier(pipeline) + request.url + request.pixelTarget + request.displayScale`；它只决定某个展示目标是否需要重新 Load，不是 Network Work Identity 或 Cache Key；
+- 两端使用相同的 `PresentationLoadIdentity = ObjectIdentifier(pipeline) + request.url + request.pixelTarget + request.displayScale + request.processorIdentifiers`；同 URL 改变加工链也会重新 Load。它不是 Network Work Identity 或 Cache Key；
 - Loader 分开保存 requested Identity 与 execution state；相同 Identity 只在当前仍为 loading 或已成功交付时幂等，已 canceled/failed 的 execution 再次进入则创建新 Token 并重启；
 - Task cancellation 用于释放资源；Token 相等才是结果仍有权更新该展示目标的证明；
 - Token 使用私有引用身份，不使用可溢出的计数器，也不成为 Work Identity；

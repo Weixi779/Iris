@@ -14,6 +14,27 @@ import Testing
 @Suite("SwiftUI network image request resolution")
 @MainActor
 struct NetworkImageRequestResolutionTests {
+    @Test("Changing processors changes presentation identity and explicit requests retain the chain")
+    func processorIdentity() throws {
+        let pipeline = ImagePipeline(networkProvider: IrisNetworkProvider())
+        let url = try #require(URL(string: "https://example.test/processed.png"))
+        let first = ImageProcessor(identifier: "test.first") { $0 }
+        let second = ImageProcessor(identifier: "test.second") { $0 }
+        let request = ImageRequest(url: url, processors: [first, second])
+        let reversed = ImageRequest(url: url, processors: [second, first])
+        let original = ImageRequest(url: url)
+        let identity = PresentationLoadIdentity(pipeline: pipeline, request: request)
+
+        #expect(identity != PresentationLoadIdentity(pipeline: pipeline, request: reversed))
+        #expect(identity != PresentationLoadIdentity(pipeline: pipeline, request: original))
+        #expect(identity == PresentationLoadIdentity(pipeline: pipeline, request: request))
+        guard case let .resolved(resolved) = NetworkImageInput.request(request).resolve(displayScale: 3) else {
+            Issue.record("An explicit processing request must remain resolved")
+            return
+        }
+        #expect(resolved == request)
+    }
+
     @Test("A URL target resolves with the SwiftUI environment scale")
     func urlIntent() throws {
         let url = try #require(URL(string: "https://example.test/swiftui.png"))

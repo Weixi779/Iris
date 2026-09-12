@@ -11,7 +11,7 @@ Iris 是一个面向 Swift 6.2 的 Apple 平台网络图片库。它使用 async
 
 | Product | 职责 |
 | --- | --- |
-| `Iris` | Core Request、默认网络、ImageIO 静态图/GIF 解码、Pipeline 与工作合并 |
+| `Iris` | Core Request、默认网络、ImageIO 静态图/GIF 解码、有序加工、Pipeline 与工作合并 |
 | `IrisCache` | Cache Key、Store 合同、默认 LRU 内存/磁盘缓存与配置入口 |
 | `IrisPresentation` | SwiftUI/UIKit 加载 Host、静态默认展示与 Renderer 边界 |
 | `IrisAnimation` | 可选的动画播放、Timeline、Player 与 animated Renderer |
@@ -176,12 +176,34 @@ Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍
 接入工程日志；回调包含读写阶段、请求 URL 和原始错误，可能并发调用，不保证主线程。
 取消和解码失败仍会结束加载，直接调用 Cache 的读写及清理方法仍然抛错。
 
+## Processor
+
+当前开发分支支持在请求中传入有序 `ImageProcessor`，在解码之后执行：
+
+```swift
+let processor = ImageProcessor(identifier: "com.example.avatar.v1.radius-12") { image in
+    // 工程提供的像素变换；返回新静态图片，保持正确的 display scale。
+    try await makeAvatar(image)
+}
+let request = ImageRequest(url: url, processors: [processor])
+let result = try await pipeline.image(for: request)
+```
+
+identifier 应包含算法版本和全部结果参数，顺序也参与图片缓存与工作合并。
+操作不能修改共享的输入图片。加工失败保留已缓存的原始数据，并返回包含
+Processor identifier 和原始错误的 `ImageProcessingError`；取消仍按取消处理。
+首版加工只支持静态图，动画带非空加工链会明确失败。具体变换由工程实现，
+详见[加工合同](Documentation/Architecture/Processing.md)。
+
+SwiftUI/UIKit 可以把这个 request 传给现有的 resolved-request 展示入口。
+同 URL 改变加工链会重新加载。
+
 ## 已发布的 0.1 beta 范围
 
 首个 beta 已包含 cache-first 加载、网络与解码工作合并、ImageIO 静态图/GIF
 解码、SwiftUI/UIKit 静态展示，以及可选动画播放。
 
-已发布的 `0.1.0-beta.1` 不包含以下能力；默认缓存已在当前开发分支补齐：
+已发布的 `0.1.0-beta.1` 不包含以下能力；默认缓存与 Processor 已在当前开发分支补齐：
 
 - 默认 Memory/Disk Cache Store；
 - SVG、QOI 等额外格式及格式插件注册表；

@@ -12,7 +12,8 @@ import OSLog
 /// Instance-owned LRU caches ready to inject into an image pipeline.
 ///
 /// Keys preserve the complete resource URL. Memory keys also include the
-/// requested pixel target and display scale. Share this instance only across
+/// requested pixel target, display scale and ordered processor identifiers.
+/// Share this instance only across
 /// compatible providers and decoder configurations. Use separate instances and
 /// disk directories for incompatible accounts or resource scopes.
 public final class DefaultImageCaches: Sendable {

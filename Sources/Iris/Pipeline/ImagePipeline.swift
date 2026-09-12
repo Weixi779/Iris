@@ -8,7 +8,7 @@
 import CoreGraphics
 import Foundation
 
-/// Coordinates cache, network, and decoding through an immutable configuration.
+/// Coordinates cache, network, decoding and processing through an immutable configuration.
 public final class ImagePipeline: Sendable {
     private let networkProvider: any ImageNetworkProvider
     private let decoders: [any ImageDecoding]
@@ -28,6 +28,7 @@ public final class ImagePipeline: Sendable {
         EncodedImageData
     >()
     private let decodeWorkPool = WorkPool<DecodeWorkIdentity, ImageContainer>()
+    private let processWorkPool = WorkPool<ProcessWorkIdentity, ImageContainer>()
 
     /// Creates a configured Pipeline.
     ///
@@ -48,8 +49,8 @@ public final class ImagePipeline: Sendable {
     /// the decoded result. Each failed operation is reported once through
     /// `onDataCacheFailure`, or the system log when it is `nil`. The callback
     /// runs synchronously on the shared work's execution context, may be called
-    /// concurrently, and should return promptly. Cancellation and decoding
-    /// errors remain terminal. Direct cache operations still throw errors.
+    /// concurrently, and should return promptly. Cancellation, decoding and
+    /// processing errors remain terminal. Direct cache operations still throw.
     public init(
         networkProvider: any ImageNetworkProvider,
         decoders: [any ImageDecoding] = [ImageDecoder()],
@@ -81,7 +82,8 @@ public final class ImagePipeline: Sendable {
                     dataCache: dataCacheAccess.identity,
                     imageCache: imageCacheAccess?.identity,
                     pixelTarget: request.pixelTarget,
-                    displayScale: request.displayScale
+                    displayScale: request.displayScale,
+                    processorIdentifiers: request.processorIdentifiers
                 )
                 let subscription = await cachedImageWorkPool.subscribe(
                     to: identity
@@ -112,7 +114,8 @@ public final class ImagePipeline: Sendable {
                 dataCache: dataCacheAccess?.identity,
                 imageCache: imageCacheAccess?.identity,
                 pixelTarget: request.pixelTarget,
-                displayScale: request.displayScale
+                displayScale: request.displayScale,
+                processorIdentifiers: request.processorIdentifiers
             )
             let subscription = await imageWorkPool.subscribe(
                 to: identity
@@ -127,7 +130,7 @@ public final class ImagePipeline: Sendable {
                 )
                 try Task.checkCancellation()
 
-                let container = try await decode(encodedData, for: request)
+                let decoded = try await decode(encodedData, for: request)
                 try Task.checkCancellation()
 
                 if let dataCacheAccess {
@@ -142,6 +145,10 @@ public final class ImagePipeline: Sendable {
                     }
                     try Task.checkCancellation()
                 }
+
+                // Keep valid encoded bytes even when a later transformation
+                // fails. Decoding failures still prevent Data Cache admission.
+                let container = try await process(decoded, encodedData: encodedData, for: request)
 
                 try storePoster(
                     from: container,
@@ -181,13 +188,9 @@ public final class ImagePipeline: Sendable {
         }
         try Task.checkCancellation()
 
-        let container = try await decode(
-            EncodedImageData(
-                data: data,
-                workIdentity: EncodedDataWorkIdentity()
-            ),
-            for: request
-        )
+        let encodedData = EncodedImageData(data: data, workIdentity: EncodedDataWorkIdentity())
+        let decoded = try await decode(encodedData, for: request)
+        let container = try await process(decoded, encodedData: encodedData, for: request)
         try Task.checkCancellation()
 
         try storePoster(from: container, using: imageCache)
@@ -299,6 +302,36 @@ public final class ImagePipeline: Sendable {
         }
         throw ImageDecodingError.unsupportedFormat
     }
+
+    /// Shares a complete chain only for the same encoded work and decode
+    /// geometry. Different chains may still share Network and Decode work.
+    func process(
+        _ container: ImageContainer,
+        encodedData: EncodedImageData,
+        for request: ImageRequest
+    ) async throws -> ImageContainer {
+        try Task.checkCancellation()
+        guard !request.processors.isEmpty else { return container }
+        guard case .poster = container.animation,
+              !container.image.isStandardPlatformAnimation else {
+            throw ImageProcessingError.unsupportedAnimation
+        }
+        let identity = ProcessWorkIdentity(
+            decode: DecodeWorkIdentity(encodedData: encodedData.workIdentity,
+                                       pixelTarget: request.pixelTarget,
+                                       displayScale: request.displayScale),
+            processorIdentifiers: request.processorIdentifiers
+        )
+        let subscription = await processWorkPool.subscribe(to: identity) {
+            var image = container.image
+            for processor in request.processors {
+                image = try await processor.process(image)
+            }
+            try Task.checkCancellation()
+            return ImageContainer(image: image, animation: .poster)
+        }
+        return try await subscription.value()
+    }
 }
 
 private enum CacheLookup<Output: Sendable>: Sendable {
@@ -312,6 +345,7 @@ private struct CachedImageLoadWorkIdentity: Hashable, Sendable {
     let imageCache: ImageCacheAccessIdentity?
     let pixelTarget: PixelSize?
     let displayScale: CGFloat
+    let processorIdentifiers: [String]
 }
 
 /// Identifies one complete network-capable load inside this Pipeline.
@@ -324,10 +358,16 @@ private struct NetworkImageLoadWorkIdentity: Hashable, Sendable {
     let imageCache: ImageCacheAccessIdentity?
     let pixelTarget: PixelSize?
     let displayScale: CGFloat
+    let processorIdentifiers: [String]
 }
 
 struct DecodeWorkIdentity: Hashable, Sendable {
     let encodedData: EncodedDataWorkIdentity
     let pixelTarget: PixelSize?
     let displayScale: CGFloat
+}
+
+private struct ProcessWorkIdentity: Hashable, Sendable {
+    let decode: DecodeWorkIdentity
+    let processorIdentifiers: [String]
 }

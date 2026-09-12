@@ -13,7 +13,7 @@ Work Pool 是 Iris 内部的共享工作协调器。它只回答四个问题：
 3. 单个 Consumer 如何独立取消；
 4. 工作完成、最后一个 Consumer 离开和同 Key 新工作并发时，状态如何保持正确。
 
-首版实现一个泛型 Actor，并由 Pipeline 持有四个类型化实例：
+当前实现一个泛型 Actor，并由 Pipeline 持有五个类型化实例：
 
 ```text
 Cached Image Load
@@ -27,9 +27,12 @@ Network
 
 Decoding
 └── WorkPool<DecodeWorkIdentity, ImageContainer>
+
+Processing
+└── WorkPool<ProcessWorkIdentity, ImageContainer>
 ```
 
-四个实例共享实现，但不共享状态、Key、Output 或领域规则。Work Pool 位于无 UI 的 `Iris` target，保持 internal，不建立独立 target；`IrisCache`、`IrisPresentation` 与 `IrisAnimation` 都不能直接操作 Pool。
+五个实例共享实现，但不共享状态、Key、Output 或领域规则。Work Pool 位于无 UI 的 `Iris` target，保持 internal，不建立独立 target；`IrisCache`、`IrisPresentation` 与 `IrisAnimation` 都不能直接操作 Pool。
 
 ## 明确不负责
 
@@ -214,7 +217,7 @@ Pipeline 使用两个外层 Load Pool：
 - `CachedImageLoadWorkIdentity` 协调完整 Cache-only Load，Output 是 `CacheLookup<ImageContainer>`；
 - `NetworkImageLoadWorkIdentity` 在 Provider 准备出 Network Identity 后协调完整回源 Load，Output 是 `ImageContainer`。
 
-两者拆分是领域所有权，不是 Work Pool 的特殊功能：Cache-only miss 之前尚没有 Provider Identity，Work Pool 不能自行猜测两种 Key 是否等价。没有对应 Cache 时 Pipeline 不创建空 Work；Network-capable Identity 可以退化为 Network Identity + pixel target + display scale。
+两者拆分是领域所有权，不是 Work Pool 的特殊功能：Cache-only miss 之前尚没有 Provider Identity，Work Pool 不能自行猜测两种 Key 是否等价。没有对应 Cache 时 Pipeline 不创建空 Work；Network-capable Identity 可以退化为 Network Identity + pixel target + display scale + Processor identifiers。
 
 Network 负责生成不可空的 `ImageNetworkRequestIdentity`，并始终使用 Network Work Pool。稳定相等的 Identity 共享 Entry；`.unique()` 为一次请求建立不会与其他请求相等的短生命周期 Entry。
 
@@ -222,11 +225,13 @@ Network Work Pool 的 Output 是 `EncodedImageData`。新 Entry 的 operation �
 
 Pipeline 使用 encoded snapshot、pixelTarget 与 displayScale 生成 `DecodeWorkIdentity`。Decode 使用自己的 Work Pool，不复用 `ImageNetworkRequestIdentity`。
 
-Work Pool 完成即移除 Entry，不保留终态。Pipeline 在外层 Load operation 内组合 Network 与 Decode Subscription；因此不依赖跨阶段 Consumer 的恢复顺序，也不需要在中间值上附着终态表。顺序请求的结果复用属于 Cache endpoint，不属于 Work Pool。
+Process Pool 使用 `DecodeWorkIdentity + ordered Processor identifiers` 合并整条加工链。两个外层 Load Identity 同样包含加工数组；没有缓存时，不同加工请求也不能合并完整 Load。Decoder/Network 身份不含加工数组，继续允许共享上游工作。
+
+Work Pool 完成即移除 Entry，不保留终态。Pipeline 在外层 Load operation 内组合 Network、Decode 与 Process Subscription；因此不依赖跨阶段 Consumer 的恢复顺序，也不需要在中间值上附着终态表。顺序请求的结果复用属于 Cache endpoint，不属于 Work Pool。
 
 Work Pool 不认识这些 Identity 的内部组成，也不允许一个实例读取另一个实例的 Entry。
 
-公开 Consumer 取消时首先离开当前外层 Load Work。最后一个 Consumer 离开会取消该 Load operation；operation 随后退出当前 Store、Network 或 Decode Subscription。只有对应内层 Work 也没有其他 Consumer 时，内层底层 Task 才会取消。
+公开 Consumer 取消时首先离开当前外层 Load Work。最后一个 Consumer 离开会取消该 Load operation；operation 随后退出当前 Store、Network、Decode 或 Process Subscription。只有对应内层 Work 也没有其他 Consumer 时，内层底层 Task 才会取消。
 
 ## 实施顺序
 
