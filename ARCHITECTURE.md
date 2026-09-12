@@ -28,7 +28,7 @@ flowchart BT
 ```
 
 - `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 WorkPool 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
-- `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并承载后续默认 Memory/Disk Store、稳定物理 Key 和淘汰策略。
+- `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并通过 `DefaultImageCaches` 提供自有 LRU Memory/Disk Store、基本预算、过期配置和缓存管理。
 - `IrisPresentation` 依赖 `Iris`：拥有 URL/point-target 解析、加载替换与取消、静态默认展示，以及 UIKit/SwiftUI 共用的 Renderer 接口和 Host。
 - `IrisAnimation` 依赖 `Iris` 与 `IrisPresentation`：实现 Timeline、Player、animated UIKit/SwiftUI Renderer，以及每个展示 Consumer 的播放、平台时钟和 active 生命周期。
 
@@ -91,7 +91,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 后才生成至多一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
 - 未来若加入存储观测，至少应能回答命中、未命中、写入、淘汰、拒绝和 I/O 成本；最终事件模型尚未确定。
 
-Latte 可以继续独立发展。`Iris` 当前不计划强制依赖 Latte；未来可以通过 `IrisCache` 中的适配层或独立集成模块接入，而不让两个项目相互锁死。
+默认缓存由 `IrisCache` 自己拥有内存 LRU、文件系统边界、磁盘索引和串行 I/O，不依赖 Latte。Latte 仅作为设计参考，完整缓存仍可通过现有 Store 合同替换。默认磁盘初始化失败会报告并退回内存组合，加载时的读写失败由 Pipeline 报告并降级；主动清理保留失败结果。
 
 具体的 Store/endpoint 合同、四个 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
 

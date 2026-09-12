@@ -1,6 +1,6 @@
 # Caching 技术架构
 
-> 状态：Cache-first Pipeline 与 Cache target 边界已落地。本文记录存储合同、Identity 与运行语义；默认 Store 和具体淘汰算法另行实现。
+> 状态：Cache-first Pipeline、读写失败降级与默认 LRU 缓存组合已落地。本文记录存储合同、Identity、默认配置与运行语义。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Network 技术架构](Network.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
 
@@ -9,6 +9,24 @@
 `Iris` 拥有 Pipeline 可直接消费的 `ImageCache` / `ImageDataCache` facade、package-only endpoint port/access identity，以及静态图片准入。`IrisCache` 单向依赖 `Iris`，拥有 `CacheKeyProviding`、`ImageStoring`、`ImageDataStoring`、`ImageCacheKey`、URL Key Provider 与 configured endpoint construction；默认 Memory/Disk Store、稳定物理 Key 和淘汰策略也归 `IrisCache`。
 
 `IrisPresentation` 与 `IrisAnimation` 都不依赖 `IrisCache`。组合者用 `IrisCache` 的构造 API 得到 facade，把它们注入 `ImagePipeline`；`IrisPresentation` 只接收配置完成的 Pipeline，`IrisAnimation` 再通过 Presentation Renderer 边界可选接管动画播放。
+
+## 默认缓存组合
+
+`DefaultImageCaches` 位于 `IrisCache`，持有同步 `imageCache` 和可选的异步 `dataCache`，并提供 `diskUsage` 与 `removeAll()`。内存 LRU、磁盘索引、文件系统边界与恢复由 Iris 自己实现，不引入外部包依赖。Latte 仅作为设计参考。
+
+- 内存默认预算 64 MiB，按插入时记录的 bitmap 字节计算，命中更新 LRU；零预算不准入图片。无法确定 raster 成本的图片不准入。该预算不代表进程总内存，也不计对象开销。
+- 磁盘由调用方显式提供独占目录，默认软预算 256 MiB；占用超过 95% 时按 LRU 清理到 90%。按临时文件的实际分配成本检查准入，超大候选不会替换旧值；临时分配和失败后的残留占用可能超过预算。
+- TTL 从最近一次成功写入计时，TTI 从最近一次成功读写计时，二者均可选，默认关闭。配置跟随实例；启动、读取和写入时按需清理，不添加定时器或应用生命周期监听。
+- Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target 与 display scale。不兼容的账号、Provider 或解码配置由不同缓存实例和目录隔离。
+- 构造函数等待磁盘启动恢复完成；失败时调用 `onDiskInitializationFailure` 或写系统日志，然后提供只有内存的组合。任务取消仍抛出，不伪装成初始化成功。
+- `diskUsage` 等待此前 Store 操作，返回磁盘索引记录的 resident 文件分配空间；不含 marker、目录和临时文件，没有初始化成功的磁盘 Store 时返回 `nil`。它是最近观测值，不是实时目录扫描；恢复失败时保留最后一份观测。
+- `removeAll()` 先清内存，再等待磁盘清理；失败向调用者抛出，已完成的清理不回滚，也不取消在途加载。直接访问两个 facade 的管理 API 同样保留原始错误。
+
+缓存目录由一个实例在一个进程内独占。目录标记证明文件归属，不是跨实例或跨进程的运行锁；不要把同一路径交给两个正在使用的组合，也不要与业务持久资源混用。
+
+文件操作与索引更新在同一条串行队列上完整执行。写入先完成临时文件与时间元数据，再替换目标；启动恢复会清理可识别的暂存文件，并从文件元数据恢复占用、过期时间和 LRU 次序。目录包含未知文件或符号链接时，初始化和批量清理拒绝继续；不会把整个目录递归删除。原子替换不承诺断电后的持久性。
+
+写入或批量清理失败后，Store 先重建索引再返回错误；重建也失败时拒绝后续读写，直到显式清理成功或重建实例。已完成的文件变化不回滚，失败后可能暂时超预算。读取更新访问时间失败也会向上传递错误。取消在入队前检查；已入队操作会完成文件操作和必要恢复后才返回，不在 I/O 中途释放串行所有权。
 
 ## 存储与 Cache endpoint
 
