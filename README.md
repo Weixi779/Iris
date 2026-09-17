@@ -4,7 +4,7 @@ Iris 是一个面向 Swift 6.2 的 Apple 平台网络图片库。它使用 async
 结构化并发与 Sendable 构建 cache-first 图片 Pipeline，并将缓存、通用展示和
 动画播放拆成可独立选择的 Swift Package 产品。
 
-> Iris 目前处于 `0.1.0-beta.1` 阶段。首个 beta 用于验证公开边界，后续 beta
+> Iris 目前处于 `0.1.0-beta.2` 阶段。beta 用于外部接入与公开边界验证，后续 beta
 > 仍可能包含 source-breaking 调整。
 
 ## 产品
@@ -38,10 +38,15 @@ SwiftUI 展示支持上述全部平台；UIKit 展示支持 iOS、tvOS 和 visio
 dependencies: [
     .package(
         url: "https://github.com/Weixi779/Iris.git",
-        exact: "0.1.0-beta.1"
+        exact: "0.1.0-beta.2"
     ),
 ]
 ```
+
+在 Xcode 中使用 **File → Add Package Dependencies…**，输入
+`https://github.com/Weixi779/Iris.git`，将 Dependency Rule 设为 **Exact Version**，
+填写 `0.1.0-beta.2`。Swift Package Manager 支持预发布版本及带 `v` 前缀的 Git tag，
+无需填写 commit，也无需改用 branch。
 
 然后按需选择产品：
 
@@ -131,8 +136,8 @@ UIKit 可使用 `NetworkImageView`，并通过 `AnimatedImageViewRenderer` 选�
 
 ## Cache
 
-当前开发分支提供 `DefaultImageCaches`，内置 Iris 自有的 LRU 内存与文件缓存。
-这个入口尚未包含在已发布的 `0.1.0-beta.1` 中。缓存由应用创建并注入，没有共享单例。
+`0.1.0-beta.2` 提供 `DefaultImageCaches`，内置 Iris 自有的 LRU 内存与文件缓存。
+缓存由应用创建并注入，没有共享单例。
 
 ```swift
 import Foundation
@@ -178,7 +183,7 @@ Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍
 
 ## Processor
 
-当前开发分支支持在请求中传入有序 `ImageProcessor`，在解码之后执行：
+支持在请求中传入有序 `ImageProcessor`，在解码之后执行：
 
 ```swift
 let processor = ImageProcessor(identifier: "com.example.avatar.v1.radius-12") { image in
@@ -222,17 +227,21 @@ for result in results {
 预取会走解码和加工链，按配置预热 Image/Data Cache；没有配置缓存时不保证后续复用，
 成功加载也不保证缓存一直驻留。返回值不保留加载得到的图片。详见[预取合同](Documentation/Architecture/Prefetching.md)。
 
-## 已发布的 0.1 beta 范围
+## 0.1.0-beta.2 范围
 
 首个 beta 已包含 cache-first 加载、网络与解码工作合并、ImageIO 静态图/GIF
 解码、SwiftUI/UIKit 静态展示，以及可选动画播放。
 
-已发布的 `0.1.0-beta.1` 不包含以下能力；默认缓存、Processor 与批次预取已在当前开发分支补齐：
+`0.1.0-beta.2` 在此基础上新增：
 
-- 默认 Memory/Disk Cache Store；
+- 默认 LRU 内存与磁盘缓存；
+- 有序静态图片加工；
+- 有并发上限、可取消的批次图片预取；
+- Data Cache 读写故障报告与容错：读取失败继续走网络，写入失败仍交付图片。
+
+当前 beta 仍不包含以下能力：
+
 - SVG、QOI 等额外格式及格式插件注册表；
-- Image Processor；
-- 批次图片预取；
 - Progress、Profiler 与公开事件流；
 - Retry、placeholder、transition 和自动 View 尺寸测量；
 - 视频加载与播放。
@@ -240,7 +249,7 @@ for result in results {
 动画播放不会自动采用 Reduce Motion 策略；应用可以通过
 `AnimatedNetworkImageRenderer(playsAnimation:)` 自行决定是否播放。
 
-这些能力不会阻塞 `0.1.0-beta.1`，只会在出现真实 Consumer 后重新评估。
+这些能力只会在出现真实 Consumer 后重新评估。
 
 ## 设计文档
 
