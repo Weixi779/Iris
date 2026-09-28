@@ -27,7 +27,7 @@ flowchart BT
     Animation --> Presentation
 ```
 
-- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 WorkPool 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
+- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 KeyedTaskCoalescer 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
 - `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并通过 `DefaultImageCaches` 提供自有 LRU Memory/Disk Store、基本预算、过期配置和缓存管理。
 - `IrisPresentation` 依赖 `Iris`：拥有 URL/point-target 解析、加载替换与取消、静态默认展示，以及 UIKit/SwiftUI 共用的 Renderer 接口和 Host。
 - `IrisAnimation` 依赖 `Iris` 与 `IrisPresentation`：实现 Timeline、Player、animated UIKit/SwiftUI Renderer，以及每个展示 Consumer 的播放、平台时钟和 active 生命周期。
@@ -61,7 +61,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 缓存命中与未命中的控制流；
 - 相同工作的合并与结果分发；
 - Consumer 的加入、移除、取消和优先级变化；
-- 各阶段 Task Pool 与资源调度；
+- 各阶段任务队列与资源调度；
 - 未来阶段级观测和性能分析的关联边界；`v0.1.0-beta.1` 尚未实现该能力。
 
 运行时保持 cache-first：同步 Image Cache 先查，之后由 Cached Image Load Work 合并 Data Store read → Decode；只有完整 Cache-only miss 才让每个 Consumer 准备 Provider Request，再由 Network-capable Image Load Work 编排 Network、Decode 与回写。未配置某类 Cache 时直接退化对应路径，不创建空 Stage 或空 Work。
@@ -113,14 +113,14 @@ Network 只保留一个公共替换边界：`ImageNetworkProvider`。每次加�
 URL
 → Provider.request(for:)
 → Request（RequestIdentity + cold operation）
-→ Work Pool
+→ KeyedTaskCoalescer
 → operation
 → Response（Data + URLResponse?）
 ```
 
-Provider 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 Work Pool 选中的 operation 开始。冷执行是 Provider 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
+Provider 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 KeyedTaskCoalescer 选中的 operation 开始。冷执行是 Provider 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
 
-Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。当前 Work Pool 只需要 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
+Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。当前 KeyedTaskCoalescer 只需要 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
 
 Iris 不再公开 RequestBuilder 或 Transport 协议。它们确实能提供局部替换与复用，但当前没有真实生产消费者证明这些能力值得成为公共架构；需要认证 GET、POST、Alamofire、自定义 Session/Delegate、响应解密或私有协议时，实现完整 Provider。自定义 Provider 交付标准 encoded `Data` 后，结果重新进入统一的缓存、Decode、Process 与 UI Pipeline。
 
@@ -140,9 +140,9 @@ Provider 长期持有 transport；返回的 Request operation 也强持有它，
 
 - Iris 自己创建的无 Cookie Storage、Credential Storage、URL Cache、Session additional headers 或自定义 URLProtocol 的 stateless GET 组合，按当前 Provider/Pipeline scope 内的完整最终 URL提供 Identity；
 - Provider 负责根据 URL、Header、Token、Method、Cookie、认证和底层配置等完整响应语义生成 Identity；
-- 无法稳定快照动态响应状态时，每次请求构造必须使用 `ImageNetworkRequestIdentity.unique()`；每次调用产生新的进程内身份，因此仍进入 Work Pool，但不会加入其他工作；
+- 无法稳定快照动态响应状态时，每次请求构造必须使用 `ImageNetworkRequestIdentity.unique()`；每次调用产生新的进程内身份，因此仍进入 KeyedTaskCoalescer，但不会加入其他工作；
 - 所有 Provider 都必须发布稳定 Identity 或每次使用 `.unique()`，不存在无 Identity 的 direct-send 路径；
-- Merge Key 必须捕获不可变快照，并在对应 Work Entry 生命周期内保持 equality/hash 稳定；`Hashable & Sendable` 不会自动让可变引用状态满足这一点；
+- Merge Key 必须捕获不可变快照，并在对应 Execution 生命周期内保持 equality/hash 稳定；`Hashable & Sendable` 不会自动让可变引用状态满足这一点；
 - Iris 不自动序列化或哈希任意 URLRequest 来推导合并关系。
 
 两个 Request Identity 相等，表示两个同时进行的请求通过这个已配置 Provider 执行时，可以安全共享同一份响应 Data。这是一项由 Provider 生成并承担的等价性承诺。Identity 只服务进行中的网络工作，不自动充当资源 signature、二级数据缓存 Key、Decode Key 或最终图片缓存 Key。
@@ -202,7 +202,7 @@ ImageDecoding 协议可以跨平台，具体实现不强制覆盖全部平台。
 
 ### Decode identity
 
-每个 Pipeline 拥有独立 Decode Work Pool，且 Decoder 链在初始化后不变，因此 Decoder 配置由 Pool 的所有权隔离，不需要调用方再提供 Recipe Identity：
+每个 Pipeline 拥有独立 Decode Coalescer，且 Decoder 链在初始化后不变，因此 Decoder 配置由 Coalescer 的所有权隔离，不需要调用方再提供 Recipe Identity：
 
 ```text
 DecodeWorkIdentity
@@ -212,7 +212,7 @@ DecodeWorkIdentity
 ```
 
 - `EncodedDataWorkIdentity` 是进程内的共享证明，不是 URL、资源身份、内容摘要或持久缓存 Key；共享的 encoded-data producer 在最终不可变 bytes 形成后创建一次，并把 Data 与 Identity 原子交付给全部 Consumer；
-- Network Work Pool 的共享输出必须已经包含该 Identity，不能让每个 Consumer 收到 Data 后分别生成；二级 Store 没有可信的原子 entry revision 时每次读取生成新 Identity，允许少合并但绝不猜测相等；
+- Network Coalescer 的共享输出必须已经包含该 Identity，不能让每个 Consumer 收到 Data 后分别生成；二级 Store 没有可信的原子 entry revision 时每次读取生成新 Identity，允许少合并但绝不猜测相等；
 - 已规范化的 `pixelTarget` 与 `displayScale` 都参与严格相等性；即使没有 pixel target，不同 scale 也不能合并；
 - URL 不进入 Decode Key，encoded snapshot 已经证明本次 Data 来源；
 - Decoder Session、priority 和执行策略不进入结果 Identity；
@@ -298,7 +298,7 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 
 - 同一份网络、解码或处理工作应能够按合适的阶段合并，而不是让每个 View 重复执行。
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
-  - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Work Pool；
+  - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Coalescer；
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
   - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Provider / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
@@ -314,52 +314,46 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 - 合并后的工作需要向多个 Consumer 分发结果和进度。
 - Consumer 可以独立取消；只有没有 Consumer 继续需要结果时，底层共享工作才应结束。
 - 预取图片变为可见图片、或高优先级 Consumer 加入共享工作时，可能需要动态提升优先级；Consumer 离开后的具体降级策略尚未冻结。
-- Task Pool 和调度器属于 Pipeline 内部闭环，不作为一个万能 `any TaskExecutor` 公开给调用方。
+- 任务队列和调度器属于 Pipeline 内部闭环，不作为一个万能 `any TaskExecutor` 公开给调用方。
 - 外部扩展的是 Network Provider、ImageDecoding、ImageProcessor、Cache Key Provider 与 keyed Store，而不是越过 Pipeline 直接接管所有任务执行。
 
-### Work Pool 的并发边界
+### KeyedTaskCoalescer 的并发边界
 
-首版预取以 `ImagePipeline.prefetch` 提供有限并发、可等待和可取消的批次；每批去重并返回逐张结果，复用现有 Load 路径。并发上限只属于该批次，不改变 WorkPool 或整个 Pipeline 的调度合同。详见[预取合同](Documentation/Architecture/Prefetching.md)。
+首版预取以 `ImagePipeline.prefetch` 提供有限并发、可等待和可取消的批次；每批去重并返回逐张结果，复用现有 Load 路径。并发上限只属于该批次，不改变 KeyedTaskCoalescer 或整个 Pipeline 的调度合同。详见[预取合同](Documentation/Architecture/Prefetching.md)。
 
-Iris 当前只实现一种泛型 Work Pool，并由 Pipeline 持有五个类型化实例：Cached Image Load、Network-capable Image Load、Network、Decode 与 Process。它们共享实现，但不共享 Key、Value 或阶段语义。
+Iris 当前只实现一种泛型 KeyedTaskCoalescer，并由 Pipeline 持有五个类型化实例：Cached Image Load、Network-capable Image Load、Network、Decode 与 Process。它们共享实现，但不共享 Key、Value 或阶段语义。
 
-Work Pool 并非无状态组件。只要支持工作合并，就必然维护正在执行的 `Key -> Work` 映射、Consumer 订阅、底层任务引用、优先级以及完成和取消时的清理状态。Iris 的决定是用 Actor 隔离这些状态，而不是使用 `NSLock`、`os_unfair_lock` 或让调用方负责同步。
+KeyedTaskCoalescer 并非无状态组件。只要支持工作合并，就必然维护正在执行的 `Key -> Work` 映射、等待者登记、底层任务引用、优先级以及完成和取消时的清理状态。Iris 的决定是用 Actor 隔离这些状态，而不是使用 `NSLock`、`os_unfair_lock` 或让调用方负责同步。
 
-- Actor 只协调登记、查找、合并、订阅、取消和清理，不承载网络、解码或处理等重工作；
+- Actor 只协调登记、查找、合并、取消和清理，不承载网络、解码或处理等重工作；
 - 首版不引入自定义 `TaskExecutor`、`ActorExecutor` 或 `SerialExecutor`，系统执行器足以执行实际工作；
-- 不使用一个覆盖整个进程的全局 Actor。隔离域应归属于具体 Pipeline 或 Work Pool，避免互不相关的 Pipeline 被同一个全局协调器串行化；
-- Actor 消除数据竞争，但不自动消除跨 `await` 的逻辑竞争。完成回调清理 Entry 时必须核对该 Entry 的引用 token，防止旧工作移除同 Key 的新工作；
+- 不使用一个覆盖整个进程的全局 Actor。隔离域应归属于具体 Pipeline 或 KeyedTaskCoalescer，避免互不相关的 Pipeline 被同一个全局协调器串行化；
+- Actor 消除数据竞争，但不自动消除跨 `await` 的逻辑竞争。完成回调清理 Execution 时必须核对该执行对象是否仍是当前登记，防止旧工作移除同 Key 的新工作；
 - 对外尽量维持 async 边界，避免为了同步读取任务状态再维护一份加锁的 nonisolated 状态镜像。
 
-“Work Pool 不使用显式锁”只约束 Pipeline 的任务协调实现，不代表 Iris 及其所有扩展永远不需要锁。同步 Cache、URLSession Delegate 桥接或其他必须从任意线程同步访问的具体实现，仍可在自己的封装边界内选择合适的同步机制。
+“KeyedTaskCoalescer 不使用显式锁”只约束 Pipeline 的任务协调实现，不代表 Iris 及其所有扩展永远不需要锁。同步 Cache、URLSession Delegate 桥接或其他必须从任意线程同步访问的具体实现，仍可在自己的封装边界内选择合适的同步机制。
 
-### Consumer 订阅与结果分发
+### 调用者等待与结果分发
 
-Consumer 不直接等待共享底层 `Task.value`。取消一个等待共享 Task 的 Swift Task，并不会使这次等待立即结束；它仍可能挂起到共享工作完成。Iris 因此由 Work Pool 为每个 Consumer 建立独立 Subscription，并由 Actor 持有各 Subscription 的 continuation。
-
-当前确认的概念形态是：
+每次 `KeyedTaskCoalescer.run(key:operation:)` 都在自己的作用域内登记、等待和退出。调用者不直接等待共享 `Task.value`，因为取消等待者 Task 并不会自动结束这次等待。
 
 ```text
-WorkPool
-└── Entry(key, token)
-    ├── underlyingTask
-    └── consumers
-        ├── Consumer A -> continuation
-        ├── Consumer B -> continuation
-        └── Consumer C -> continuation
+KeyedTaskCoalescer
+└── executions: [Key: Execution]
+    └── Execution
+        ├── task
+        └── waiters: [ObjectIdentifier: Continuation]
 ```
 
-- `Task` 只负责执行实际工作，不直接承担多 Consumer 分发；
-- 每次订阅产生一个 Pool 内唯一的 Consumer Id，并返回独立的 `WorkSubscription`；
-- Subscription 使用单元素 `AsyncThrowingStream` 承载终值。Stream 在这里首先用于 async 等待、取消感知和 continuation 生命周期，并不把一次终值虚构成领域上的多值流；
-- Work 完成后回到 Actor。Actor 核对 key 与 Entry token，先从 Pool 移除 Entry，再向全部仍存活的 continuation 发送成功或失败终值并结束 Stream；
-- Consumer Task 取消或 Subscription 被终止时，通过 Stream termination 回到 Actor，只移除对应 Consumer；
-- 取消和完成可能并发发生，因此 unsubscribe 与 continuation 结束必须幂等；
-- 取消与完成采用 consumer-cancellation-wins-until-delivery：`WorkSubscription.value()` 的最终 cancellation check 是 delivery 线性化点；检查前已取消则该 Consumer 得到 `CancellationError`，即使结果已经缓冲，检查后才到达的取消不追溯改写已选择的终值；
-- 只有最后一个 Consumer 离开时，Pool 才取消底层共享 Task 并移除 Entry；之后到达的旧完成事件由 Entry token 检查拒绝；
-- Actor 不直接执行 Consumer 提供的任意 callback，避免调用方代码在 Pool 的隔离域中运行或产生同步重入。
+- 每次 `run` 创建一个私有 Waiter，使用单元素 `AsyncThrowingStream` 承载终值和独立取消；没有可单独持有的订阅句柄。
+- Execution 的对象身份区别同 Key 的不同执行；Waiter 的对象身份用于注销当前等待，无需额外 token 或递增编号。
+- 完成时核对当前 Execution，先从字典移除，再分发成功或失败；终局结果不留作缓存。
+- 调用者取消使自己的 stream 等待结束，`run` 恢复到 actor 后通过同步 `defer` 完成清理，再向调用者抛出取消。
+- `run` 的最终 cancellation check 是交付检查点；检查前观察到取消则得到 `CancellationError`，即使结果已经缓冲。检查后的取消不追溯改写所选择的终值。
+- 最后等待者离开时，先移除当前 Execution，再取消底层 Task。旧操作可能继续运行，但它晚到的完成不能影响同 Key 的新执行。
+- 实际 operation 经由 `@concurrent` 在协调 actor 外执行，登记、清理和结果分发始终由 actor 拥有。
 
-这套 Subscription 首先冻结终值与取消语义。Network Progress、渐进式 Decode Preview 以及公开 `ImageTask.events` 的广播模型仍属于后续事件设计；`v0.1.0-beta.1` 不为了它们提前让通用 Work Pool 认识 UI、`ImageContainer` 或某种固定的领域 Event。
+具体接口、生命周期和测试边界见 [KeyedTaskCoalescer 实施方案](Documentation/Implementation/KeyedTaskCoalescer.md)。Network Progress、渐进式 Decode Preview 与公开事件广播仍属于后续设计，不进入一次终值合并器。
 
 ## 观测与 Profiler（`v0.1.0-beta.1` 延期）
 
@@ -412,7 +406,7 @@ WorkPool
 ## 仍待后续讨论
 
 - 缓存的其他淘汰策略与完整观测事件；
-- Task Pool 的公平性、背压和动态优先级规则；
+- 任务队列的公平性、背压和动态优先级规则；
 - Profiler 的事件模型与成本约束；
 - 动态图片的逐帧加工支持；当前非空加工链明确拒绝动画；
 - placeholder、failure、transition、progress、completion 与自动 View 尺寸测量等当前展示 checkpoint 之外的外观 API；

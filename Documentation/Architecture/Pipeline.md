@@ -2,7 +2,7 @@
 
 > 状态：Cache-first Pipeline、有序 Processor、批次预取与原图 `@1x` convenience 已落地。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation / Animation 实施方案](../Implementation/Presentation.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Network 技术架构](Network.md) · [Caching 技术架构](Caching.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Presentation / Animation 实施方案](../Implementation/Presentation.md) · [KeyedTaskCoalescer 实施方案](../Implementation/KeyedTaskCoalescer.md)
 
 `ImagePipeline` 位于无 UI 的 `Iris` target。`IrisCache` 与 `IrisPresentation` 都单向依赖 `Iris`，彼此不依赖：前者构造可注入的 Cache facade，后者消费配置完成的 Pipeline 并提供通用静态展示。可选的 `IrisAnimation` 同时依赖 `Iris` 与 `IrisPresentation`，只在结果交付后接管动画播放，不参与 Pipeline Work。
 
@@ -59,14 +59,14 @@ ImagePipeline
 ├── immutable ordered [any ImageDecoding]
 ├── ImageCache?
 ├── ImageDataCache?
-├── WorkPool<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
-├── WorkPool<NetworkImageLoadWorkIdentity, ImageContainer>
-├── WorkPool<ImageNetworkRequestIdentity, EncodedImageData>
-├── WorkPool<DecodeWorkIdentity, ImageContainer>
-└── WorkPool<ProcessWorkIdentity, ImageContainer>
+├── KeyedTaskCoalescer<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
+├── KeyedTaskCoalescer<NetworkImageLoadWorkIdentity, ImageContainer>
+├── KeyedTaskCoalescer<ImageNetworkRequestIdentity, EncodedImageData>
+├── KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>
+└── KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>
 ```
 
-Pipeline 使用引用语义，但不是 Actor。五个 WorkPool Actor 分别拥有 Cache-only Load、Network-capable Load、Network、Decode 与 Process 的进行中状态，实际读取、网络、解码和加工工作都在 Actor 隔离域外执行。
+Pipeline 使用引用语义，但不是 Actor。五个 KeyedTaskCoalescer Actor 分别拥有 Cache-only Load、Network-capable Load、Network、Decode 与 Process 的进行中状态，实际读取、网络、解码和加工工作都在 Actor 隔离域外执行。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 拥有的、可选且配置完成的 `final class` facade。Pipeline 只依赖它们的 request-facing 语义与 package-only access snapshot；Key Provider、Store 合同、configured endpoint construction、状态、算法和 I/O 属于 `IrisCache`。Pipeline 不导入 `IrisCache`，也不拆解 Store 层级或热改 Cache 配置。
 
@@ -87,19 +87,19 @@ image(for: ImageRequest)
 → Image Cache fast lookup
   → hit: rebuild .poster ImageContainer
   → miss: resolve immutable Data Cache access once, when configured
-    → Cached Image Load WorkPool
+    → Cached Image Load Coalescer
     → Image Cache recheck
     → Data Store lookup
-    → hit: create one EncodedDataWorkIdentity → Decode WorkPool → Process if requested
+    → hit: create one EncodedDataWorkIdentity → Decode Coalescer → Process if requested
     → miss: finish Cache-only Work
 → per-Consumer provider.request(for: url)
-→ Network-capable Image Load WorkPool
+→ Network-capable Image Load Coalescer
   → Image Cache recheck
-  → Network WorkPool → cold request operation
+  → Network Coalescer → cold request operation
   → EncodedImageData(Data + one snapshot token)
-  → Decode WorkPool → ordered Decoder fallback
+  → Decode Coalescer → ordered Decoder fallback
   → Data Cache insert, when configured
-  → Process WorkPool, when processors are present
+  → Process Coalescer, when processors are present
   → poster: Image Cache insert / animated: skip Image Cache
 → ImageContainer
 ```
@@ -108,7 +108,7 @@ image(for: ImageRequest)
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 
-五个 WorkPool 都只保留进行中的 Entry。结果缓存完全属于 Cache endpoint，WorkPool 不承担顺序请求的终态复用。
+五个 KeyedTaskCoalescer 都只保留进行中的 Execution。结果缓存完全属于 Cache endpoint，KeyedTaskCoalescer 不承担顺序请求的终态复用。
 
 Processor 失败时，已经写入的有效 encoded Data 保留，Image Cache 不准入，加载失败；取消不包装为 processing 错误。非空加工链明确拒绝动画输入与系统可识别的动画输出，空链保持原动画合同。详见[加工合同](Processing.md)。
 
@@ -124,18 +124,18 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
 - 同一 URL 的不同 pixel target/scale 可以共享网络 Data，但必须独立 Decode；
 - 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
-- Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Pool，且配置不可变；
+- Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Coalescer，且配置不可变；
 - Provider preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
 - 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale + Processor identities；
-- Work 完成即移除 Entry，顺序调用会重新执行，Pipeline 不把 WorkPool 当缓存。
+- Work 完成即移除 Execution，顺序调用会重新执行，Pipeline 不把 KeyedTaskCoalescer 当缓存。
 
 ## Priority 与取消
 
-`prefetch(_:maxConcurrentRequestCount:)` 通过有限并发的结构化批次调用同一个 `image(for:)`。它复用所有 Cache/WorkPool 合同，取消只退出本批 Consumer；批次上限不限制其他 Pipeline 请求。详见[预取合同](Prefetching.md)。
+`prefetch(_:maxConcurrentRequestCount:)` 通过有限并发的结构化批次调用同一个 `image(for:)`。它复用所有 Cache/KeyedTaskCoalescer 合同，取消只退出本批 Consumer；批次上限不限制其他 Pipeline 请求。详见[预取合同](Prefetching.md)。
 
-首版不在 Request 中加入 priority。新 Entry 读取创建它的 Swift Task priority；运行中的动态提升尚未承诺。
+首版不在 Request 中加入 priority。新 Execution 读取创建它的 Swift Task priority；运行中的动态提升尚未承诺。
 
-公开 Consumer 独立订阅当前外层 Load Work。最后一个 Consumer 离开时，外层 Work 取消当前 Data Store、Network、Decode 或 Process Subscription；只有相应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。同步 Image Store、ImageIO 和自定义像素工作只能在调用/阶段边界协作式观察取消。
+公开 Consumer 通过 run 独立等待当前外层 Load Work。最后一个 Consumer 离开时，外层 Work 取消当前 Data Store、Network、Decode 或 Process 等待；只有相应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。同步 Image Store、ImageIO 和自定义像素工作只能在调用/阶段边界协作式观察取消。
 
 ## 非目标
 
@@ -144,7 +144,7 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - SwiftUI/UIKit 展示与动画播放器；
 - 全局单例、热插拔配置或 Registry；
 - `Iris` Core target 内建具体 Store 算法、文件布局与多层组合；默认实现属于 `IrisCache`；
-- 高层 `ImageCache` protocol、独立 Data Read WorkPool 或空 Cache Stage；
+- 高层 `ImageCache` protocol、独立 Data Read Coalescer 或空 Cache Stage；
 - 为未来阶段预留空协议、Stage、万能 Context 或 Event。
 
 ## 验证
@@ -160,4 +160,4 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - UI 环境 scale 改变时重新解析 Request，并以新的 pixel target 与 display scale 发起 Load；
 - ordered fallback、claimed failure 和 unsupported format；
 - Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
-- WorkPool、Store 合同、默认 Provider 与 ImageIO 原有单元测试。
+- KeyedTaskCoalescer、Store 合同、默认 Provider 与 ImageIO 原有单元测试。

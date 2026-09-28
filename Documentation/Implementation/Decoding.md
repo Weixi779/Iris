@@ -2,7 +2,7 @@
 
 > 状态：V1 的 ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 等额外格式不属于 V1。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation / Animation 实施方案](Presentation.md) · [Work Pool 实施方案](WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation / Animation 实施方案](Presentation.md) · [KeyedTaskCoalescer 实施方案](KeyedTaskCoalescer.md)
 
 ## 边界
 
@@ -48,7 +48,7 @@ struct EncodedImageData: Sendable {
 }
 ```
 
-Pipeline 使用独立 Decode Work Pool：
+Pipeline 使用独立 Decode Coalescer：
 
 ```text
 DecodeWorkIdentity
@@ -60,12 +60,12 @@ DecodeWorkIdentity
 - encoded identity 是一次不可持久化的 bytes snapshot 证明；
 - URL、Data Cache Key 或 Data 哈希不能替代它；
 - pixelTarget 与 displayScale 均参与严格相等性，`nil pixelTarget @2x` 与 `nil pixelTarget @3x` 不合并；
-- Decoder 链不重复进入 Key，因为每个 Pipeline 拥有独立 Pool，且链在初始化后不变；
+- Decoder 链不重复进入 Key，因为每个 Pipeline 拥有独立 Coalescer，且链在初始化后不变；
 - Work Identity 不是最终 Image Cache Key；跨 Pipeline 的最终结果兼容性由 Image Cache endpoint 与 backing logical keyspace 边界承担。
 
 公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Provider Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 pixel target 或 display scale 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
 
-Network 与 Data Cache 在 Decode WorkPool 汇流：一次共享 Network Work 只创建一个 snapshot identity；Data Store 的每次独立命中创建新的 identity，而同一 Cache-only Work 的 Consumer 共享它。Decode WorkPool 自身仍只保存进行中的 Entry。
+Network 与 Data Cache 在 Decode Coalescer 汇流：一次共享 Network Work 只创建一个 snapshot identity；Data Store 的每次独立命中创建新的 identity，而同一 Cache-only Work 的 Consumer 共享它。Decode Coalescer 自身仍只保存进行中的 Execution。
 
 ## 默认 ImageDecoder
 
@@ -106,10 +106,10 @@ ImageContainer
 
 ## 并发与取消
 
-- WorkPool Actor 只协调 Entry、Consumer、取消和终值，不执行像素工作；
+- KeyedTaskCoalescer Actor 只协调 Execution、Consumer、取消和终值，不执行像素工作；
 - 相同 Decode Work 只执行一次；Consumer 独立取消；最后一个 Consumer 离开时取消底层 Decode Task；
 - Decoder 在每个昂贵阶段边界检查 Task cancellation；同步 ImageIO 调用不承诺瞬时停止；
-- Network 或 Data Store 交付后、Decode subscribe 前再次检查取消，避免已取消 Consumer 启动下一阶段；Store 忽略取消并返回时，阶段间检查仍会阻止 Decode 或后续写入。
+- Network 或 Data Store 交付后、加入 Decode 执行前再次检查取消，避免已取消 Consumer 启动下一阶段；Store 忽略取消并返回时，阶段间检查仍会阻止 Decode 或后续写入。
 
 ## 当前验证
 

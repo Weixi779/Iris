@@ -200,16 +200,6 @@ struct ImagePipelineTests {
 
     @Test("Display scale remains part of Decode Work identity without a pixel target")
     func displayScaleSeparatesDecodeWork() async throws {
-        let networkIdentityCompared = PipelineSignal()
-        let provider = ControlledPipelineProvider(
-            data: Data([0x01]),
-            identity: ImageNetworkRequestIdentity(
-                ObservedPipelineIdentity(
-                    value: 1,
-                    comparisonObserved: networkIdentityCompared
-                )
-            )
-        )
         let decodeStarted = PipelineCountEvent(expectedCount: 2)
         let releaseDecode = PipelineCountEvent(expectedCount: 1)
         let decodeProbe = ControlledPipelineDecoderProbe(
@@ -221,7 +211,7 @@ struct ImagePipelineTests {
             release: releaseDecode
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
             decoders: [ControlledPipelineDecoder(probe: decodeProbe)]
         )
         let firstRequest = try ImageRequest(
@@ -233,21 +223,21 @@ struct ImagePipelineTests {
             displayScale: 3
         )
 
-        let first = Task { try await pipeline.image(for: firstRequest) }
+        let encodedData = EncodedImageData(
+            data: Data([0x01]),
+            workIdentity: EncodedDataWorkIdentity()
+        )
+        // Both calls must use the same snapshot. Otherwise separate encoded
+        // identities could hide a missing displayScale in the Decode key.
+        let first = Task { try await pipeline.decode(encodedData, for: firstRequest) }
+        let second = Task { try await pipeline.decode(encodedData, for: secondRequest) }
         defer {
             first.cancel()
-            provider.releaseResponse.signal()
+            second.cancel()
             Task { await releaseDecode.signal() }
         }
-        try await provider.responseStarted.wait()
-        let second = Task { try await pipeline.image(for: secondRequest) }
-        defer { second.cancel() }
-
-        try await networkIdentityCompared.wait()
-        provider.releaseResponse.signal()
         try await decodeStarted.wait()
 
-        #expect(await provider.responseCount == 1)
         #expect(
             Set(await decodeProbe.invocations.map(\.displayScale)) == [2, 3]
         )
@@ -386,7 +376,7 @@ struct ImagePipelineTests {
         #expect(await recorder.names.isEmpty)
     }
 
-    @Test("A cancelled Decode entry is removed and can be retried")
+    @Test("A cancelled Decode execution is removed and can be retried")
     func cancelledDecodeCanBeRetried() async throws {
         let decodeStarted = PipelineCountEvent(expectedCount: 1)
         let releaseDecode = PipelineCountEvent(expectedCount: 1)

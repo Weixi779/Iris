@@ -2,7 +2,7 @@
 
 Network 负责将 `URL` 转换为完整的 encoded byte response，不解释图片格式，也不拥有 Cache、Decode、Process 或 UI 语义。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Caching 技术架构](Caching.md) · [Work Pool 实施方案](../Implementation/WorkPool.md) · [Decoding 实施方案](../Implementation/Decoding.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Caching 技术架构](Caching.md) · [KeyedTaskCoalescer 实施方案](../Implementation/KeyedTaskCoalescer.md) · [Decoding 实施方案](../Implementation/Decoding.md)
 
 ## 结构
 
@@ -43,7 +43,7 @@ public struct ImageNetworkResponse: Sendable {
 
 `ImageNetworkProvider` 是唯一公共替换边界，完整拥有请求准备、Identity、网络执行、响应验证与转换，以及 Task cancellation 到底层工作的桥接。
 
-`request(for:)` 可以异步准备 Token、Header 和签名，但必须返回冷 Request，不得提前启动 Response 工作。Request operation 由 Pipeline 在 Work Pool 内执行。
+`request(for:)` 可以异步准备 Token、Header 和签名，但必须返回冷 Request，不得提前启动 Response 工作。Request operation 由 Pipeline 在 KeyedTaskCoalescer 内执行。
 
 需要认证 GET、POST、自定义 Session/Delegate、Alamofire 或私有协议时，实现完整 Provider。Iris 不公开 RequestBuilder 或 Transport 协议。
 
@@ -56,13 +56,13 @@ public struct ImageNetworkRequestIdentity: Hashable, Sendable {
 }
 ```
 
-两个 Identity 相等表示：在同一个 Pipeline-scoped Work Pool 内，通过该 Provider 执行时可以安全共享同一份 Response。
+两个 Identity 相等表示：在同一个 Pipeline-scoped KeyedTaskCoalescer 内，通过该 Provider 执行时可以安全共享同一份 Response。
 
 - Provider 负责生成 Identity；
-- Identity 的 equality 和 hash 在 Work Entry 生命周期内必须稳定；
+- Identity 的 equality 和 hash 在 Execution 生命周期内必须稳定；
 - 默认 Provider 使用完整 URL，path、query 与 CDN 参数均参与相等性；
 - 无法稳定快照账号、Header、Cookie 或认证状态时使用 `.unique()`；
-- `.unique()` 仍进入 Work Pool，但不会加入其他工作；
+- `.unique()` 仍进入 KeyedTaskCoalescer，但不会加入其他工作；
 - Identity 只服务进程内网络工作，不是 Cache Key、资源 signature 或 Decode Identity。
 
 ## Iris 默认实现
@@ -130,8 +130,8 @@ Token、Header、签名或其他认证上下文。Network Request Identity
 URL
 → ImageNetworkProvider
 → ImageNetworkRequest
-→ Image Work Pool operation
-  → Network Work Pool
+→ Image Coalescer operation
+  → Network Coalescer
   → ImageNetworkResponse
   → EncodedImageData
 → Decoding
@@ -156,7 +156,7 @@ Cache access 决定这次完整 Load 可以读取和回写的逻辑 keyspace；�
 
 `IrisNetworkProvider.Error` 只承载默认 Provider 主动产生的配置、响应缺失、字节超限和 HTTP status 错误。
 
-URLSession、自定义 Client、认证、解密和转换错误保持原始类型。Consumer 主动取消由 Subscription 边界归一为 `CancellationError`。
+URLSession、自定义 Client、认证、解密和转换错误保持原始类型。Consumer 主动取消由 run 边界归一为 `CancellationError`。
 
 ## 非目标
 
@@ -165,7 +165,7 @@ URLSession、自定义 Client、认证、解密和转换错误保持原始类型
 - HTTP Cache 作为图片缓存核心；
 - `v0.1.0-beta.1` 不提供公共 progress、metrics、streaming 或 progressive response 模型；
 - 自动分析或哈希任意 URLRequest；
-- 全局 Session、Provider、Registry 或 Work Pool；
+- 全局 Session、Provider、Registry 或 KeyedTaskCoalescer；
 - 跨响应总内存预算与背压。
 
 只有真实消费者无法通过完整 Provider 与闭包型 Request 表达需求时，才重新打开公共边界。

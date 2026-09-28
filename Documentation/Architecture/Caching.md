@@ -2,7 +2,7 @@
 
 > 状态：Cache-first Pipeline、读写失败降级与默认 LRU 缓存组合已落地。本文记录存储合同、Identity、默认配置与运行语义。
 
-相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Network 技术架构](Network.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [Work Pool 实施方案](../Implementation/WorkPool.md)
+相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](Pipeline.md) · [Network 技术架构](Network.md) · [Decoding 实施方案](../Implementation/Decoding.md) · [KeyedTaskCoalescer 实施方案](../Implementation/KeyedTaskCoalescer.md)
 
 ## Target 与所有权
 
@@ -85,15 +85,15 @@ flowchart LR
 
     subgraph Pipeline["ImagePipeline"]
         Orchestration["Cache-first orchestration"]
-        CachedPool["Cached Image Load Pool"]
-        NetworkLoadPool["Network-capable Image Load Pool"]
-        NetworkPool["Network Pool"]
-        DecodePool["Decode Pool"]
-        Orchestration --> CachedPool
-        Orchestration --> NetworkLoadPool
-        NetworkLoadPool --> NetworkPool
-        CachedPool --> DecodePool
-        NetworkLoadPool --> DecodePool
+        CachedCoalescer["Cached Image Load Coalescer"]
+        NetworkLoadCoalescer["Network-capable Image Load Coalescer"]
+        NetworkCoalescer["Network Coalescer"]
+        DecodeCoalescer["Decode Coalescer"]
+        Orchestration --> CachedCoalescer
+        Orchestration --> NetworkLoadCoalescer
+        NetworkLoadCoalescer --> NetworkCoalescer
+        CachedCoalescer --> DecodeCoalescer
+        NetworkLoadCoalescer --> DecodeCoalescer
     end
 
     subgraph ImageEndpoint["ImageCache endpoint"]
@@ -109,8 +109,8 @@ flowchart LR
     end
 
     Orchestration --> ImageEndpoint
-    CachedPool --> DataEndpoint
-    NetworkLoadPool --> DataEndpoint
+    CachedCoalescer --> DataEndpoint
+    NetworkLoadCoalescer --> DataEndpoint
 ```
 
 Pipeline 强持有可选 Cache facade，但不拥有它们的全局生命周期，也不清空、shutdown 或热改外部 Store。文件、SQLite、远端、多级查询、promotion 和 write fan-out 都可以由一个组合 Store 自行完成；Pipeline 只看见一个 Image facade 和一个 Data facade，不依赖 `IrisCache` 的 Key/Store 类型。
@@ -178,19 +178,19 @@ flowchart TD
     Fast -- "no" --> HasData{"Data Cache configured?"}
 
     HasData -- "yes" --> DataAccess["Resolve Data Cache access once"]
-    DataAccess --> CachedPool["Cached Image Load Pool"]
-    CachedPool --> Recheck{"Image Cache recheck hit?"}
+    DataAccess --> CachedCoalescer["Cached Image Load Coalescer"]
+    CachedCoalescer --> Recheck{"Image Cache recheck hit?"}
     Recheck -- "yes" --> Poster
     Recheck -- "no" --> Read["await Data Store lookup"]
     Read --> DataResult{"Data result"}
-    DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Decode Pool"]
+    DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Decode Coalescer"]
     DataResult -- "nil" --> Prepare["Per-Consumer Provider preparation"]
     HasData -- "no" --> Prepare
 
-    Prepare --> NetworkLoad["Network-capable Image Load Pool"]
+    Prepare --> NetworkLoad["Network-capable Image Load Coalescer"]
     NetworkLoad --> Race{"Image Cache recheck hit?"}
     Race -- "yes" --> Poster
-    Race -- "no" --> Network["Network Pool"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
+    Race -- "no" --> Network["Network Coalescer"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
 
     Decode --> Origin{"Source origin"}
     Origin -- "Data Cache" --> Process["Process if requested"]
@@ -200,7 +200,7 @@ flowchart TD
     Admission -- "animated" --> Return
 ```
 
-没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale + Processor identifiers。不建立独立 Data Read WorkPool：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
+没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale + Processor identifiers。不建立独立 Data Read Coalescer：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
 
 ## 错误与取消
 
@@ -222,7 +222,7 @@ Pipeline 的 `onDataCacheFailure` 接收失败操作（read/write）、发起共
 
 降级只适用于 Pipeline 加载中的 Data Store 读写。直接调用 `ImageDataCache` 的 value、insert、removeValue、removeAll 仍然抛错；Store 自己也保留真实完成点和错误合同。一次故障不会让 Pipeline 永久禁用 Store。若普通 I/O 错误与任务取消同时发生，先报告实际错误，再通过 cancellation check 停止后续阶段；`CancellationError` 本身不作为缓存故障报告。
 
-Consumer 通过外层 Load Subscription 独立取消。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network、Decode 或 Process Subscription；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode、Process 或后续写入。已完成的物理写入不回滚。
+Consumer 可以独立取消自己对外层 Load 的等待。最后一个 Consumer 离开时，取消信号传给当前 Data Store、Network、Decode 或 Process 等待；只有对应内层 Work 也没有其他 Consumer 时，底层 Task 才取消。Store 忽略取消并返回后，阶段间的 cancellation check 会阻止新 token、Decode、Process 或后续写入。已完成的物理写入不回滚。
 
 ## 动画准入
 
@@ -247,9 +247,9 @@ Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示�
 - 在 `Iris` Core target 内建 LRU、SIEVE、S3-FIFO、File/SQLite Store 或多层 Store；这些默认实现与策略属于 `IrisCache`；
 - `Iris` 强制依赖 Latte；
 - 高层 `ImageCache` protocol 或可热改 Cache Config；
-- 独立 Data Read/Write WorkPool、Cache Stage 或带 `level` 的 Store 数组；
+- 独立 Data Read/Write Coalescer、Cache Stage 或带 `level` 的 Store 数组；
 - best-effort/write-behind、stale refresh、corrupt-entry 自动修复或隐式回源；
 - compatible-size hit、跨 Pipeline Cache I/O 合并、加工中间结果缓存或公共前缀共享；
 - `v0.1.0-beta.1` 不提供公共 Profiler/Event 模型与指标持久化。
 
-只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；默认 Memory/Disk Store 直接在 `IrisCache` 中实现。只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read WorkPool。
+只有真实实现无法用 `CacheKeyProviding + Store` 表达，才重新讨论高层 Cache protocol；默认 Memory/Disk Store 直接在 `IrisCache` 中实现。只有 Profiler 或大型动画 Data benchmark 证明重复 I/O/分配已成为明确问题，才重新讨论独立 Data Read Coalescer。

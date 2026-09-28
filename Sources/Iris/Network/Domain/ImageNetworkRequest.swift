@@ -8,7 +8,7 @@
 /// A cold, type-erased network operation prepared by a provider.
 ///
 /// Creating this value must not start response work. Iris invokes the
-/// operation only after the request enters its pipeline-owned work pool.
+/// operation only after the request enters its pipeline-owned coalescer.
 public struct ImageNetworkRequest: Sendable {
     public let identity: ImageNetworkRequestIdentity
     private let operation: @Sendable () async throws -> ImageNetworkResponse

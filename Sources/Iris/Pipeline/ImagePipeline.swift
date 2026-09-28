@@ -15,20 +15,20 @@ public final class ImagePipeline: Sendable {
     private let imageCache: ImageCache?
     private let dataCache: ImageDataCache?
     private let onDataCacheFailure: @Sendable (ImageDataCacheFailure) -> Void
-    private let cachedImageWorkPool = WorkPool<
+    private let cachedImageCoalescer = KeyedTaskCoalescer<
         CachedImageLoadWorkIdentity,
         CacheLookup<ImageContainer>
     >()
-    private let imageWorkPool = WorkPool<
+    private let imageCoalescer = KeyedTaskCoalescer<
         NetworkImageLoadWorkIdentity,
         ImageContainer
     >()
-    private let networkWorkPool = WorkPool<
+    private let networkCoalescer = KeyedTaskCoalescer<
         ImageNetworkRequestIdentity,
         EncodedImageData
     >()
-    private let decodeWorkPool = WorkPool<DecodeWorkIdentity, ImageContainer>()
-    private let processWorkPool = WorkPool<ProcessWorkIdentity, ImageContainer>()
+    private let decodeCoalescer = KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>()
+    private let processCoalescer = KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>()
 
     /// Creates a configured Pipeline.
     ///
@@ -85,8 +85,8 @@ public final class ImagePipeline: Sendable {
                     displayScale: request.displayScale,
                     processorIdentifiers: request.processorIdentifiers
                 )
-                let subscription = await cachedImageWorkPool.subscribe(
-                    to: identity
+                let cachedResult = try await cachedImageCoalescer.run(
+                    key: identity
                 ) { [self] in
                     try await loadCachedImage(
                         for: request,
@@ -95,7 +95,7 @@ public final class ImagePipeline: Sendable {
                     )
                 }
 
-                switch try await subscription.value() {
+                switch cachedResult {
                 case let .hit(container):
                     return container
                 case .miss:
@@ -117,8 +117,8 @@ public final class ImagePipeline: Sendable {
                 displayScale: request.displayScale,
                 processorIdentifiers: request.processorIdentifiers
             )
-            let subscription = await imageWorkPool.subscribe(
-                to: identity
+            return try await imageCoalescer.run(
+                key: identity
             ) { [self] in
                 if let image = try cachedImage(using: imageCacheAccess) {
                     return Self.posterContainer(for: image)
@@ -156,7 +156,6 @@ public final class ImagePipeline: Sendable {
                 )
                 return container
             }
-            return try await subscription.value()
         } catch {
             if Task.isCancelled {
                 throw CancellationError()
@@ -244,8 +243,8 @@ public final class ImagePipeline: Sendable {
     ) async throws -> EncodedImageData {
         try Task.checkCancellation()
 
-        let subscription = await networkWorkPool.subscribe(
-            to: request.identity
+        return try await networkCoalescer.run(
+            key: request.identity
         ) {
             let response = try await request.response()
             try Task.checkCancellation()
@@ -254,11 +253,10 @@ public final class ImagePipeline: Sendable {
                 workIdentity: EncodedDataWorkIdentity()
             )
         }
-        return try await subscription.value()
     }
 
     /// The explicit Network-to-Decode handoff. A Consumer already cancelled
-    /// when byte delivery completes is rejected before Decode subscription.
+    /// when byte delivery completes is rejected before joining Decode work.
     func decode(
         _ encodedData: EncodedImageData,
         for request: ImageRequest
@@ -271,7 +269,7 @@ public final class ImagePipeline: Sendable {
             displayScale: request.displayScale
         )
         let decoders = decoders
-        let subscription = await decodeWorkPool.subscribe(to: identity) {
+        return try await decodeCoalescer.run(key: identity) {
             try await Self.runDecoderChain(
                 encodedData.data,
                 pixelTarget: request.pixelTarget,
@@ -279,7 +277,6 @@ public final class ImagePipeline: Sendable {
                 using: decoders
             )
         }
-        return try await subscription.value()
     }
 
     private static func runDecoderChain(
@@ -322,7 +319,7 @@ public final class ImagePipeline: Sendable {
                                        displayScale: request.displayScale),
             processorIdentifiers: request.processorIdentifiers
         )
-        let subscription = await processWorkPool.subscribe(to: identity) {
+        return try await processCoalescer.run(key: identity) {
             var image = container.image
             for processor in request.processors {
                 image = try await processor.process(image)
@@ -330,7 +327,6 @@ public final class ImagePipeline: Sendable {
             try Task.checkCancellation()
             return ImageContainer(image: image, animation: .poster)
         }
-        return try await subscription.value()
     }
 }
 

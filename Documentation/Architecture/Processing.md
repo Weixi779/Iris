@@ -19,7 +19,7 @@ let container = try await pipeline.image(for: request)
 - `ImageRequest` 按 URL、pixel target、display scale 与有序 Processor identifiers 判等。闭包不参与比较；identifier 在构造 Processor 时固定。
 - Image Cache Key 自动追加完整 identifier 数组，顺序不同或参数不同形成独立结果。数组不通过字符串分隔符拼接，避免组合歧义。Data Cache Key 不包含加工身份，始终存原始 encoded bytes。
 - 完整 Load Identity 也包含加工数组，即使没有配置缓存，不同加工请求仍会独立执行。
-- Network 和 Decode Identity 不含加工数组，兼容请求可以共享上游工作。独立 Process Pool 按 `DecodeWorkIdentity + ordered identifiers` 合并整条加工链；不做公共前缀共享，也不缓存中间图片。
+- Network 和 Decode Identity 不含加工数组，兼容请求可以共享上游工作。独立 Process Coalescer 按 `DecodeWorkIdentity + ordered identifiers` 合并整条加工链；不做公共前缀共享，也不缓存中间图片。
 - 操作不能修改输入图片，其他链可能同时使用同一份解码结果。操作可以并发执行，没有主线程保证。
 
 ## 错误、动画与取消
@@ -30,7 +30,7 @@ let container = try await pipeline.image(for: request)
 
 首版只加工静态图。非空加工链遇到 `.animated` 或系统可识别的动画图片时抛出 `unsupportedAnimation`；Processor 返回系统动画图片时抛出 `animatedOutput`。自定义 opaque 图片仍由操作实现保证静态合同。空加工链完整保留动画及其 Source/Session，不把动画静默降为 poster。
 
-共享工作沿用 WorkPool 的订阅取消规则。只取消当前 Consumer；最后一个 Consumer 离开才取消底层加工 Task。每一步调用前后检查取消；不可中断的同步像素工作需自行结束，迟到结果不再写入最终缓存。
+共享工作沿用 KeyedTaskCoalescer 的独立等待与取消规则。只取消当前 Consumer；最后一个 Consumer 离开才取消底层加工 Task。每一步调用前后检查取消；不可中断的同步像素工作需自行结束，迟到结果不再写入最终缓存。
 
 ## 展示与验证
 

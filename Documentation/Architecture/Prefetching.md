@@ -13,7 +13,7 @@ let results = try await task.value
 ## 行为
 
 - 复用 `image(for:)`，因此缓存查询、Provider preparation、网络、解码、加工、回写与错误降级完全走现有链路。想预热后续可见图片，应传入同样的 pixel target、display scale 和 Processor 数组。
-- 每批按完整 Request 去重，不只按 URL 去重；结果保留首次出现顺序。不同 batch 由现有 WorkPool 合并兼容的进行中工作。
+- 每批按完整 Request 去重，不只按 URL 去重；结果保留首次出现顺序。不同 batch 由现有 KeyedTaskCoalescer 合并兼容的进行中工作。
 - 默认最多同时加载 2 个不同请求；上限必须大于零。每完成一个才启动下一个，限制覆盖完整 Load，不只限制网络。多个批次各自拥有上限，不构成 Pipeline 全局调度器。
 - 使用结构化 TaskGroup，不创建脱离批次生命周期的额外下载队列。子任务以 utility 作为启动优先级提示，不承诺严格后台调度或运行中的动态优先级提升。
 - 单张失败存入 `ImagePrefetchResult.result`，批次继续；空批次返回空数组。调用方应读取失败结果；磁盘读写失败仍通过 Pipeline 的缓存故障回调或系统日志报告。
