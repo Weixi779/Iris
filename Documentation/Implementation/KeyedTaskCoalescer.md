@@ -33,7 +33,7 @@ KeyedTaskCoalescer
     └── continuation
 ```
 
-Execution 自身的引用身份区别同 Key 的不同执行。完成和退出时比较字典中是否仍是该对象，无需另建空 token 或维护执行代数。
+Execution 自身的引用身份区别同 Key 的不同执行。完成时核对当前执行对象，退出时只注销本次等待者，无需另建空 token 或维护执行代数。
 
 Waiter 自身的 ObjectIdentifier 用于注销本次等待，不需要递增编号。run 在整个等待期间持有 Waiter，defer 在退出前移除登记，因此标识不会在仍登记时被回收复用。它不是资源 Identity，也不持久化。
 
