@@ -66,11 +66,13 @@ dependencies: [
 
 ## Core
 
+下文示例对应安装步骤中的 `0.1.0-beta.2`。使用开发分支时，Pipeline 的创建方式已更新为 `ImagePipeline(networkClient: URLSessionClient())`。
+
 ```swift
 import Foundation
 import Iris
 
-let pipeline = ImagePipeline(networkClient: URLSessionClient())
+let pipeline = ImagePipeline(networkProvider: IrisNetworkProvider())
 
 func loadImage(at url: URL) async throws -> ImageContainer {
     try await pipeline.image(for: ImageRequest(url: url))
@@ -92,7 +94,7 @@ import IrisPresentation
 import SwiftUI
 
 private let imagePipeline = ImagePipeline(
-    networkClient: URLSessionClient()
+    networkProvider: IrisNetworkProvider()
 )
 
 struct RemoteCover: View {
@@ -152,7 +154,7 @@ let caches = try await DefaultImageCaches(
     )
 )
 let pipeline = ImagePipeline(
-    networkClient: URLSessionClient(),
+    networkProvider: IrisNetworkProvider(),
     imageCache: caches.imageCache,
     dataCache: caches.dataCache
 )
