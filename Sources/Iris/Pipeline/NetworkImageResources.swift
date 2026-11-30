@@ -16,17 +16,19 @@ actor NetworkImageResources {
     }
 
     private final class Resource {
-        let identity: EncodedDataWorkIdentity
-        let download: Task<EncodedImageData, any Error>
         let decodes = InFlightTasks<DecodeGeometry, Decoded>()
-
-        init(identity: EncodedDataWorkIdentity, download: Task<EncodedImageData, any Error>) {
-            self.identity = identity
-            self.download = download
-        }
+        var download: Task<Void, Never>?
+        var downloadWaiters = TaskWaiters<EncodedImageData>()
+        var result: Result<EncodedImageData, any Error>?
     }
 
     private var resources: [NetworkRequest.Identity: Resource] = [:]
+    private var nextRegistrationObserver: (@Sendable () -> Void)?
+
+    // A synchronous checkpoint for tests that cancel a caller immediately after a join.
+    func observeNextDecodeRegistration(_ observer: @escaping @Sendable () -> Void) {
+        nextRegistrationObserver = observer
+    }
 
     func load(
         _ request: NetworkRequest,
@@ -40,7 +42,7 @@ actor NetworkImageResources {
             Task {
                 let result: Result<Decoded, any Error>
                 do {
-                    let source = try await resource.download.value
+                    let source = try await downloadedSource(in: resource)
                     try Task.checkCancellation()
                     let image = try await decode(source.data)
                     result = .success(Decoded(source: source, image: image))
@@ -55,34 +57,48 @@ actor NetworkImageResources {
             resource.decodes.leave(waiter, for: geometry)
             retireIfIdle(resource, for: key)
         }
+        if let observer = nextRegistrationObserver {
+            nextRegistrationObserver = nil
+            observer()
+        }
+        return try await waiter.value(isolation: self)
+    }
+
+    private func downloadedSource(in resource: Resource) async throws -> EncodedImageData {
+        if let result = resource.result { return try result.get() }
+        let waiter = resource.downloadWaiters.join()
+        defer { resource.downloadWaiters.leave(waiter) }
         return try await waiter.value(isolation: self)
     }
 
     private func startResource(for request: NetworkRequest) -> Resource {
-        let identity = EncodedDataWorkIdentity()
-        let download = Task {
+        let resource = Resource()
+        resources[request.identity] = resource
+        resource.download = Task {
+            let result: Result<EncodedImageData, any Error>
             do {
                 try Task.checkCancellation()
                 let response = try await request.response()
                 try Task.checkCancellation()
-                return EncodedImageData(data: response.data, workIdentity: identity)
+                result = .success(EncodedImageData(data: response.data, workIdentity: EncodedDataWorkIdentity()))
             } catch {
                 // New demand can retry before the failed generation's waiters unwind.
-                if resources[request.identity]?.identity == identity {
+                if resources[request.identity] === resource {
                     resources.removeValue(forKey: request.identity)
                 }
-                throw error
+                result = .failure(error)
             }
+            resource.download = nil
+            resource.result = result
+            resource.downloadWaiters.finish(with: result)
         }
-        let resource = Resource(identity: identity, download: download)
-        resources[request.identity] = resource
         return resource
     }
 
     private func retireIfIdle(_ resource: Resource, for key: NetworkRequest.Identity) {
         guard resource.decodes.isEmpty, resources[key] === resource else { return }
         resources.removeValue(forKey: key)
-        resource.download.cancel()
+        resource.download?.cancel()
     }
 }
 

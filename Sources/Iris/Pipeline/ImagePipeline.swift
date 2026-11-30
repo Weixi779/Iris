@@ -24,7 +24,7 @@ public final class ImagePipeline: Sendable {
         NetworkImageLoadWorkIdentity,
         ImageContainer,
     >()
-    private let networkResources = NetworkImageResources()
+    let networkResources = NetworkImageResources()
     private let processCoalescer = KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>()
 
     /// Creates a configured Pipeline.

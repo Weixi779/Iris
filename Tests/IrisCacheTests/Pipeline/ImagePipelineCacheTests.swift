@@ -929,29 +929,8 @@ struct ImagePipelineCacheTests {
 
     @Test("Different Data keys share inner Network and Decode while writing both keys")
     func differentDataKeysShareInnerWorkAndWriteIndependently() async throws {
-        let lookupsStarted = CacheCountEvent(expectedCount: 2)
-        let releaseLookups = CacheSignal()
-        let dataStore = CacheDataStore<String>(
-            data: nil,
-            lookupStarted: lookupsStarted,
-            releaseLookup: releaseLookups,
-        )
-        let preparations = CacheCountEvent(expectedCount: 2)
-        let responseStarted = CacheCountEvent(expectedCount: 1)
-        let releaseResponse = CacheSignal()
-        let networkIdentityCompared = CacheSignal()
-        let client = CacheClient(
-            data: Data([0x01]),
-            identity: NetworkRequest.Identity(
-                ObservedCacheNetworkIdentity(
-                    value: 1,
-                    comparisonObserved: networkIdentityCompared,
-                ),
-            ),
-            preparationObserved: preparations,
-            responseObserved: responseStarted,
-            releaseResponse: releaseResponse,
-        )
+        let dataStore = CacheDataStore<String>(data: nil)
+        let client = CacheClient(data: Data([0x01]), identity: .unique())
         let decodeStarted = CacheCountEvent(expectedCount: 1)
         let releaseDecode = CacheSignal()
         let decoder = CacheDecoder(
@@ -975,23 +954,16 @@ struct ImagePipelineCacheTests {
         )
 
         let first = Task { try await pipeline.image(for: firstRequest) }
-        let second = Task { try await pipeline.image(for: secondRequest) }
         defer {
             first.cancel()
-            second.cancel()
-            releaseLookups.signal()
-            releaseResponse.signal()
             releaseDecode.signal()
         }
-
-        try await lookupsStarted.wait()
-        releaseLookups.signal()
-        try await preparations.wait()
-        try await responseStarted.wait()
-        try await networkIdentityCompared.wait()
-        releaseResponse.signal()
         try await decodeStarted.wait()
-        await Task.yield()
+        let secondRegistered = CacheSignal()
+        await pipeline.networkResources.observeNextDecodeRegistration { secondRegistered.signal() }
+        let second = Task { try await pipeline.image(for: secondRequest) }
+        defer { second.cancel() }
+        try await secondRegistered.wait()
         releaseDecode.signal()
 
         _ = try await first.value
@@ -1524,7 +1496,6 @@ private actor CacheClient: NetworkClient {
 
     private let data: Data
     private let identity: NetworkRequest.Identity?
-    private let responseObserved: CacheCountEvent?
     private(set) var preparationCount = 0
     private(set) var responseCount = 0
 
@@ -1533,14 +1504,12 @@ private actor CacheClient: NetworkClient {
         identity: NetworkRequest.Identity? = nil,
         preparationObserved: CacheCountEvent? = nil,
         releasePreparation: CacheSignal? = nil,
-        responseObserved: CacheCountEvent? = nil,
         releaseResponse: CacheSignal? = nil,
     ) {
         self.data = data
         self.identity = identity
         self.preparationObserved = preparationObserved
         self.releasePreparation = releasePreparation
-        self.responseObserved = responseObserved
         self.releaseResponse = releaseResponse
     }
 
@@ -1561,9 +1530,6 @@ private actor CacheClient: NetworkClient {
 
     private func response(url: URL) async throws -> NetworkResponse {
         responseCount += 1
-        if let responseObserved {
-            await responseObserved.signal()
-        }
         if let releaseResponse {
             await releaseResponse.waitIgnoringCancellation()
         }

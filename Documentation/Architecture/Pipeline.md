@@ -110,7 +110,7 @@ Image Cache miss 后，`image(for:)` 将本次加载的两份可选缓存访问�
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 
-每个尺寸的解码完成即摘表。只要还有解码需求，活跃资源就保留本次下载的输入。最后一个需求退出时摘除资源并取消仍在进行的下载。下载失败时先摘除本代，再交付错误。写盘和 Processor 在资源之外执行。
+每个尺寸独立等待下载。该尺寸的最后一个调用者取消时，它可以立即退出等待并释放解码闭包，其他尺寸继续使用同一次下载。每个尺寸的解码完成即摘表。只要还有解码需求，活跃资源就保留本次下载的输入。最后一个需求退出时摘除资源并取消仍在进行的下载。下载失败时先摘除本代，再交付错误。写盘和 Processor 在资源之外执行。
 
 Processor 失败时，已经写入的有效 encoded Data 保留，Image Cache 不准入，加载失败；取消不包装为 processing 错误。非空加工链明确拒绝动画输入与系统可识别的动画输出，空链保持原动画合同。详见[加工合同](Processing.md)。
 
