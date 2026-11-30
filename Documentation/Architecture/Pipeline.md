@@ -106,7 +106,7 @@ image(for: ImageRequest)
 
 每个公开 Load 最多让 Image Key Provider 在 fast lookup 前生成一次 Key；只有 Image miss 后才让 Data Key Provider 最多生成一次 Key。两类 access snapshot 各自在后续 Work 内重查、读写和 Work Identity 中复用。Cache-only 命中发生在 Client preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Client 生成的 Network Identity 能重新授权网络合并。
 
-Image Cache miss 后，`image(for:)` 通过私有 `TaskLocal` 绑定这次加载的两份可选缓存访问对象。Cache-only 和回源路径各自读取这份快照，用它构造合并身份，并在共享操作内重查和写回同一组缓存。嵌套调用 `image(for:)` 时，内层加载使用自己的缓存配置，包括两级缓存都关闭的情况。Network、Decode 和 Process 可以被不同缓存目标的加载共享，它们的输入和合并身份仍由调用处显式提供。
+Image Cache miss 后，`image(for:)` 将本次加载的两份可选缓存访问对象组成 `LoadCache` 快照，显式传给 Cache-only 和回源路径。两条路径用它构造完整加载的合并身份，并在共享操作内重查和写回同一组缓存。嵌套调用各自解析快照。Network、Decode 和 Process 可以由写入不同缓存目标的加载共享。
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 

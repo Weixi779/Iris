@@ -70,12 +70,10 @@ public final class ImagePipeline: Sendable {
             if let poster = try cache.cachedPoster() { return poster }
 
             cache.data = dataCache?.access(for: request.url)
-            return try await LoadCache.$current.withValue(cache) {
-                if case let .hit(container) = try await loadCachedImage(for: request) {
-                    return container
-                }
-                return try await loadNetworkImage(for: request)
+            if case let .hit(container) = try await loadCachedImage(for: request, cache: cache) {
+                return container
             }
+            return try await loadNetworkImage(for: request, cache: cache)
         } catch {
             if Task.isCancelled {
                 throw CancellationError()
@@ -84,8 +82,7 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    private func loadCachedImage(for request: ImageRequest) async throws -> CacheLookup<ImageContainer> {
-        let cache = LoadCache.current
+    private func loadCachedImage(for request: ImageRequest, cache: LoadCache) async throws -> CacheLookup<ImageContainer> {
         guard let dataCache = cache.data else { return .miss }
 
         let identity = CachedImageLoadWorkIdentity(
@@ -117,12 +114,11 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    private func loadNetworkImage(for request: ImageRequest) async throws -> ImageContainer {
+    private func loadNetworkImage(for request: ImageRequest, cache: LoadCache) async throws -> ImageContainer {
         try Task.checkCancellation()
         let networkRequest = try await networkClient.request(for: request.url)
         try Task.checkCancellation()
 
-        let cache = LoadCache.current
         let identity = NetworkImageLoadWorkIdentity(
             networkRequestIdentity: networkRequest.identity,
             dataCache: cache.data?.identity,
@@ -226,8 +222,6 @@ public final class ImagePipeline: Sendable {
 /// Only complete image loads use these accesses. Inner Network, Decode and
 /// Process work can be shared by loads with different cache destinations.
 private struct LoadCache: Sendable {
-    @TaskLocal static var current = LoadCache(image: nil)
-
     let image: ImageCacheAccess?
     var data: ImageDataCacheAccess?
 

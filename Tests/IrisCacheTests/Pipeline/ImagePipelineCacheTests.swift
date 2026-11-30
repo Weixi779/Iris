@@ -1046,6 +1046,25 @@ struct ImagePipelineCacheTests {
         #expect(await dataStore.insertedKeys == [1])
     }
 
+    @Test("A client's background task can outlive a load without retaining its cache store")
+    func backgroundClientTaskReleasesCacheStore() async {
+        let release = CacheSignal()
+        defer { release.signal() }
+        weak var observedStore: CacheImageStore?
+        do {
+            let store = CacheImageStore()
+            observedStore = store
+            let pipeline = ImagePipeline(
+                networkClient: BackgroundTaskClient(release: release),
+                imageCache: ImageCache(store: store),
+            )
+            await #expect(throws: URLError(.userAuthenticationRequired)) {
+                _ = try await pipeline.image(for: featureRequest("account"))
+            }
+        }
+        #expect(observedStore == nil)
+    }
+
     @Test("A nested load with caching disabled uses its own cache scope")
     func nestedLoadIsolatesCacheAccess() async throws {
         let innerRequest = featureRequest("inner")
@@ -1486,6 +1505,15 @@ private actor CacheDataStore<Key: Hashable & Sendable>: ImageDataStoring {
 
     func removeAll() async throws {
         data = nil
+    }
+}
+
+private struct BackgroundTaskClient: NetworkClient {
+    let release: CacheSignal
+
+    func request(for url: URL) throws -> NetworkRequest {
+        Task { [release] in await release.waitIgnoringCancellation() }
+        throw URLError(.userAuthenticationRequired)
     }
 }
 
