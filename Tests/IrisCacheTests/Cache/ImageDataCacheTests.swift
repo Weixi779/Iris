@@ -73,15 +73,15 @@ struct ImageDataCacheTests {
         let store = TestImageDataStore<TestNamespacedURLCacheKey>()
         let firstCache = ImageDataCache(
             keyProvider: TestNamespacedURLCacheKeyProvider(
-                namespace: "first"
+                namespace: "first",
             ),
-            store: store
+            store: store,
         )
         let secondCache = ImageDataCache(
             keyProvider: TestNamespacedURLCacheKeyProvider(
-                namespace: "second"
+                namespace: "second",
             ),
-            store: store
+            store: store,
         )
         let url = URL(string: "https://cdn.example.test/image.png")!
         let firstData = Data([1, 2, 3])

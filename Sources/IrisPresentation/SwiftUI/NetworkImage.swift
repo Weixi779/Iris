@@ -28,7 +28,7 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
         _ url: URL?,
         target: CGSize? = nil,
         pipeline: ImagePipeline,
-        renderer: Renderer
+        renderer: Renderer,
     ) {
         input = .url(url, target: target)
         self.pipeline = pipeline
@@ -39,7 +39,7 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
     public init(
         request: ImageRequest?,
         pipeline: ImagePipeline,
-        renderer: Renderer
+        renderer: Renderer,
     ) {
         input = .request(request)
         self.pipeline = pipeline
@@ -73,24 +73,24 @@ public extension NetworkImage where Renderer == StaticNetworkImageRenderer {
     init(
         _ url: URL?,
         target: CGSize? = nil,
-        pipeline: ImagePipeline
+        pipeline: ImagePipeline,
     ) {
         self.init(
             url,
             target: target,
             pipeline: pipeline,
-            renderer: StaticNetworkImageRenderer()
+            renderer: StaticNetworkImageRenderer(),
         )
     }
 
     init(
         request: ImageRequest?,
-        pipeline: ImagePipeline
+        pipeline: ImagePipeline,
     ) {
         self.init(
             request: request,
             pipeline: pipeline,
-            renderer: StaticNetworkImageRenderer()
+            renderer: StaticNetworkImageRenderer(),
         )
     }
 }
@@ -105,7 +105,7 @@ enum NetworkImageInput {
             return PresentationRequestResolution.resolve(
                 url: url,
                 target: target,
-                displayScale: displayScale
+                displayScale: displayScale,
             )
         case let .request(request):
             guard let request else { return .none }
@@ -116,7 +116,7 @@ enum NetworkImageInput {
 
 private extension PresentationRequestResolution {
     func swiftUITaskIdentity(
-        pipeline: ImagePipeline
+        pipeline: ImagePipeline,
     ) -> NetworkImageTaskIdentity {
         switch self {
         case .none:
@@ -129,8 +129,8 @@ private extension PresentationRequestResolution {
             .resolved(
                 PresentationLoadIdentity(
                     pipeline: pipeline,
-                    request: request
-                )
+                    request: request,
+                ),
             )
         }
     }

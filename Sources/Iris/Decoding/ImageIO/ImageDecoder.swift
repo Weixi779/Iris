@@ -13,7 +13,7 @@ public struct ImageDecoderConfiguration: Hashable, Sendable {
     public static let defaultMaximumAnimationFrameCount = 4_096
     public static let `default` = Self(
         uncheckedMaximumOutputPixelCount: defaultMaximumOutputPixelCount,
-        uncheckedMaximumAnimationFrameCount: defaultMaximumAnimationFrameCount
+        uncheckedMaximumAnimationFrameCount: defaultMaximumAnimationFrameCount,
     )
 
     public let maximumOutputPixelCount: UInt64
@@ -21,7 +21,7 @@ public struct ImageDecoderConfiguration: Hashable, Sendable {
 
     public init(
         maximumOutputPixelCount: UInt64 = defaultMaximumOutputPixelCount,
-        maximumAnimationFrameCount: Int = defaultMaximumAnimationFrameCount
+        maximumAnimationFrameCount: Int = defaultMaximumAnimationFrameCount,
     ) throws(ImageDecoderConfigurationError) {
         guard maximumOutputPixelCount > 0 else {
             throw .invalidMaximumOutputPixelCount
@@ -35,7 +35,7 @@ public struct ImageDecoderConfiguration: Hashable, Sendable {
 
     private init(
         uncheckedMaximumOutputPixelCount: UInt64,
-        uncheckedMaximumAnimationFrameCount: Int
+        uncheckedMaximumAnimationFrameCount: Int,
     ) {
         maximumOutputPixelCount = uncheckedMaximumOutputPixelCount
         maximumAnimationFrameCount = uncheckedMaximumAnimationFrameCount
@@ -58,7 +58,7 @@ public struct ImageDecoder: ImageDecoding {
     public func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) async throws -> ImageContainer? {
         try Task.checkCancellation()
         guard displayScale.isFinite, displayScale > 0 else {
@@ -78,7 +78,7 @@ public struct ImageDecoder: ImageDecoding {
                 descriptor: descriptor,
                 pixelTarget: pixelTarget,
                 displayScale: displayScale,
-                configuration: configuration
+                configuration: configuration,
             )
         } else {
             nil
@@ -88,11 +88,11 @@ public struct ImageDecoder: ImageDecoding {
             at: 0,
             descriptor: descriptor,
             pixelTarget: pixelTarget,
-            configuration: configuration
+            configuration: configuration,
         )
         let image = platformImage(
             from: decoded,
-            scale: displayScale
+            scale: displayScale,
         )
         try Task.checkCancellation()
 
@@ -101,21 +101,21 @@ public struct ImageDecoder: ImageDecoding {
         }
         return ImageContainer(
             image: image,
-            animation: .animated(try AnyImageAnimationSource(animationSource))
+            animation: .animated(try AnyImageAnimationSource(animationSource)),
         )
     }
 }
 
 extension ImageDecoder {
     static func openSource(
-        from data: Data
+        from data: Data,
     ) throws -> (
         source: CGImageSource,
-        descriptor: ImageDescriptor
+        descriptor: ImageDescriptor,
     )? {
         guard let source = CGImageSourceCreateWithData(
             data as CFData,
-            [kCGImageSourceShouldCache: false] as CFDictionary
+            [kCGImageSourceShouldCache: false] as CFDictionary,
         ) else {
             if ImageFormatProbe.recognizesRuntimeSupportedFormat(in: data) {
                 throw ImageDecodingError.corruptedData
@@ -140,19 +140,19 @@ extension ImageDecoder {
 
         let animationKind = ImageFormatProbe.animationKind(
             typeIdentifier: typeIdentifier,
-            frameCount: frameCount
+            frameCount: frameCount,
         )
         let descriptor = if animationKind == .gif {
             try ImageDescriptor(
                 gifData: data,
                 typeIdentifier: typeIdentifier,
-                frameCount: frameCount
+                frameCount: frameCount,
             )
         } else {
             try ImageDescriptor(
                 source: source,
                 typeIdentifier: typeIdentifier,
-                frameCount: frameCount
+                frameCount: frameCount,
             )
         }
         return (source, descriptor)

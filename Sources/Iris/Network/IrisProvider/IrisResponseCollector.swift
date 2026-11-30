@@ -48,14 +48,14 @@ final class IrisResponseCollector: NSObject, URLSessionDataDelegate, @unchecked 
         _ session: URLSession,
         dataTask: URLSessionDataTask,
         didReceive response: URLResponse,
-        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void,
     ) {
         self.response = response
 
         guard
             let error = IrisSessionTransport.admissionError(
                 expectedContentLength: response.expectedContentLength,
-                maximumResponseByteCount: maximumResponseByteCount
+                maximumResponseByteCount: maximumResponseByteCount,
             )
         else {
             completionHandler(.allow)
@@ -69,7 +69,7 @@ final class IrisResponseCollector: NSObject, URLSessionDataDelegate, @unchecked 
     func urlSession(
         _ session: URLSession,
         dataTask: URLSessionDataTask,
-        didReceive incomingData: Data
+        didReceive incomingData: Data,
     ) {
         guard terminalError == nil else { return }
 
@@ -78,7 +78,7 @@ final class IrisResponseCollector: NSObject, URLSessionDataDelegate, @unchecked 
             terminalError = IrisNetworkProvider.Error.accumulatedBytesExceedLimit(
                 maximumResponseByteCount: maximumResponseByteCount,
                 receivedByteCount: data.count,
-                incomingByteCount: incomingData.count
+                incomingByteCount: incomingData.count,
             )
             dataTask.cancel()
             return
@@ -90,7 +90,7 @@ final class IrisResponseCollector: NSObject, URLSessionDataDelegate, @unchecked 
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
-        didCompleteWithError error: (any Error)?
+        didCompleteWithError error: (any Error)?,
     ) {
         let result: Result<ImageNetworkResponse, any Error>
         if let terminalError {

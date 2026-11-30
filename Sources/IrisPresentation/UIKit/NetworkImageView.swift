@@ -32,7 +32,7 @@ public final class NetworkImageView: UIView {
     public convenience init(pipeline: ImagePipeline) {
         self.init(
             pipeline: pipeline,
-            renderer: StaticImageViewRenderer()
+            renderer: StaticImageViewRenderer(),
         )
     }
 
@@ -41,16 +41,16 @@ public final class NetworkImageView: UIView {
     /// A renderer's `contentView` can be installed in only one host at a time.
     public init(
         pipeline: ImagePipeline,
-        renderer: some ImageViewRendering
+        renderer: some ImageViewRendering,
     ) {
         let contentView = renderer.contentView
         precondition(
             contentView.superview == nil,
-            "An ImageViewRendering instance cannot be shared by multiple hosts."
+            "An ImageViewRendering instance cannot be shared by multiple hosts.",
         )
         binding = NetworkImageBinding(
             pipeline: pipeline,
-            renderer: renderer
+            renderer: renderer,
         )
         renderedContentView = contentView
         super.init(frame: .zero)
@@ -74,7 +74,7 @@ public final class NetworkImageView: UIView {
     @available(iOS, deprecated: 17.0)
     @available(tvOS, deprecated: 17.0)
     public override func traitCollectionDidChange(
-        _ previousTraitCollection: UITraitCollection?
+        _ previousTraitCollection: UITraitCollection?,
     ) {
         super.traitCollectionDidChange(previousTraitCollection)
         guard previousTraitCollection?.displayScale != traitCollection.displayScale else {
@@ -88,7 +88,7 @@ public final class NetworkImageView: UIView {
     /// Resolves a URL intent using this view's current trait display scale.
     public func setImage(
         with url: URL?,
-        target: CGSize? = nil
+        target: CGSize? = nil,
     ) {
         guard let url else {
             reset()
@@ -142,7 +142,7 @@ public final class NetworkImageView: UIView {
     }
 
     private func resolveURLIntentIfNeeded(
-        clearWhenDetached: Bool = false
+        clearWhenDetached: Bool = false,
     ) {
         guard case let .url(intent) = input else { return }
         guard window != nil else {
@@ -155,7 +155,7 @@ public final class NetworkImageView: UIView {
         switch PresentationRequestResolution.resolve(
             url: intent.url,
             target: intent.target,
-            displayScale: traitCollection.displayScale
+            displayScale: traitCollection.displayScale,
         ) {
         case .none:
             binding.reset()

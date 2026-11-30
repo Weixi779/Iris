@@ -18,12 +18,12 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
         case missingResponse
         case declaredContentLengthExceedsLimit(
             maximumResponseByteCount: Int,
-            declaredContentLength: Int64
+            declaredContentLength: Int64,
         )
         case accumulatedBytesExceedLimit(
             maximumResponseByteCount: Int,
             receivedByteCount: Int,
-            incomingByteCount: Int
+            incomingByteCount: Int,
         )
         case unacceptableHTTPStatus(HTTPURLResponse)
     }
@@ -36,7 +36,7 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
         let boundedPhysicalMemoryLimit = min(physicalMemoryLimit, intLimit)
         return max(
             1,
-            min(candidateMaximumResponseByteCount, Int(boundedPhysicalMemoryLimit))
+            min(candidateMaximumResponseByteCount, Int(boundedPhysicalMemoryLimit)),
         )
     }
 
@@ -45,7 +45,7 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
     public init() {
         transport = IrisSessionTransport(
             configuration: Self.irisStatelessConfiguration(),
-            maximumResponseByteCount: Self.defaultMaximumResponseByteCount
+            maximumResponseByteCount: Self.defaultMaximumResponseByteCount,
         )
     }
 
@@ -55,7 +55,7 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
         }
         transport = IrisSessionTransport(
             configuration: Self.irisStatelessConfiguration(),
-            maximumResponseByteCount: maximumResponseByteCount
+            maximumResponseByteCount: maximumResponseByteCount,
         )
     }
 
@@ -66,7 +66,7 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
     public func request(for url: URL) async throws -> ImageNetworkRequest {
         var urlRequest = URLRequest(
             url: url,
-            cachePolicy: .reloadIgnoringLocalCacheData
+            cachePolicy: .reloadIgnoringLocalCacheData,
         )
         urlRequest.httpMethod = "GET"
         urlRequest.httpBody = nil
@@ -74,19 +74,19 @@ public struct IrisNetworkProvider: ImageNetworkProvider {
         let transport = transport
         let preparedRequest = urlRequest
         return ImageNetworkRequest(
-            identity: ImageNetworkRequestIdentity(url)
+            identity: ImageNetworkRequestIdentity(url),
         ) {
             try Self.validate(
-                await transport.send(preparedRequest)
+                await transport.send(preparedRequest),
             )
         }
     }
 
     private static func validate(
-        _ response: ImageNetworkResponse
+        _ response: ImageNetworkResponse,
     ) throws -> ImageNetworkResponse {
         if let httpResponse = response.urlResponse as? HTTPURLResponse,
-            !(200..<300).contains(httpResponse.statusCode)
+           !(200..<300).contains(httpResponse.statusCode)
         {
             throw Error.unacceptableHTTPStatus(httpResponse)
         }

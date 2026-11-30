@@ -16,7 +16,7 @@ struct ImageContainerTests {
     func sourceFrameCount() throws {
         do {
             _ = try AnyImageAnimationSource(
-                AnimationSourceStub(frameDurations: [.milliseconds(100)])
+                AnimationSourceStub(frameDurations: [.milliseconds(100)]),
             )
             Issue.record("Expected an invalid frame count error")
         } catch let error as ImageAnimationError {
@@ -26,14 +26,14 @@ struct ImageContainerTests {
 
     @Test(
         "Animation source requires positive frame durations",
-        arguments: [Duration.zero, .milliseconds(-1)]
+        arguments: [Duration.zero, .milliseconds(-1)],
     )
     func frameDuration(_ invalidDuration: Duration) {
         do {
             _ = try AnyImageAnimationSource(
                 AnimationSourceStub(
-                    frameDurations: [.milliseconds(100), invalidDuration]
-                )
+                    frameDurations: [.milliseconds(100), invalidDuration],
+                ),
             )
             Issue.record("Expected an invalid duration error")
         } catch let error as ImageAnimationError {
@@ -48,8 +48,8 @@ struct ImageContainerTests {
         do {
             _ = try AnyImageAnimationSource(
                 AnimationSourceStub(
-                    frameDurations: [.seconds(Int64.max), .seconds(1)]
-                )
+                    frameDurations: [.seconds(Int64.max), .seconds(1)],
+                ),
             )
             Issue.record("Expected a total duration overflow error")
         } catch let error as ImageAnimationError {
@@ -61,23 +61,23 @@ struct ImageContainerTests {
 
     @Test(
         "Animation source rejects non-positive decoded byte estimates",
-        arguments: [0, -1]
+        arguments: [0, -1],
     )
     func estimatedDecodedByteCount(_ invalidByteCount: Int) {
         do {
             _ = try AnyImageAnimationSource(
                 AnimationSourceStub(
                     frameDurations: [.milliseconds(100), .milliseconds(200)],
-                    estimatedDecodedByteCounts: [8, invalidByteCount]
-                )
+                    estimatedDecodedByteCounts: [8, invalidByteCount],
+                ),
             )
             Issue.record("Expected an invalid byte estimate error")
         } catch let error as ImageAnimationError {
             #expect(
                 error == .invalidEstimatedDecodedByteCount(
                     index: 1,
-                    byteCount: invalidByteCount
-                )
+                    byteCount: invalidByteCount,
+                ),
             )
         } catch {
             Issue.record("Unexpected error: \(error)")
@@ -90,7 +90,7 @@ struct ImageContainerTests {
         let source = AnimationSourceStub(
             frameDurations: [.milliseconds(100), .milliseconds(200)],
             estimatedDecodedByteCounts: [8, nil],
-            recorder: recorder
+            recorder: recorder,
         )
 
         let erased = try AnyImageAnimationSource(source)
@@ -117,7 +117,7 @@ struct ImageContainerTests {
     @Test("Animation source identity is stable across copies and unique per erasure")
     func animationSourceIdentity() throws {
         let source = AnimationSourceStub(
-            frameDurations: [.milliseconds(100), .milliseconds(100)]
+            frameDurations: [.milliseconds(100), .milliseconds(100)],
         )
         let erased = try AnyImageAnimationSource(source)
         let copy = erased
@@ -138,7 +138,7 @@ private struct AnimationSourceStub: ImageAnimationSource {
     init(
         frameDurations: [Duration],
         estimatedDecodedByteCounts: [Int?] = [],
-        recorder: AnimationSourceRecorder? = nil
+        recorder: AnimationSourceRecorder? = nil,
     ) {
         storedFrameDurations = frameDurations
         self.estimatedDecodedByteCounts = estimatedDecodedByteCounts

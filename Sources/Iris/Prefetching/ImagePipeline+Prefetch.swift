@@ -32,7 +32,7 @@ public extension ImagePipeline {
     /// caches are configured. Animated results only admit encoded bytes.
     func prefetch(
         _ requests: [ImageRequest],
-        maxConcurrentRequestCount: Int = 2
+        maxConcurrentRequestCount: Int = 2,
     ) async throws -> [ImagePrefetchResult] {
         try Task.checkCancellation()
         guard maxConcurrentRequestCount > 0 else {

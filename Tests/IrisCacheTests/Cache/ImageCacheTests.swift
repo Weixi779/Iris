@@ -48,15 +48,15 @@ struct ImageCacheTests {
         let image = try TestImageFactory.platformImage()
         let original = try request(
             pixelTarget: PixelSize(width: 40, height: 20),
-            scale: 2
+            scale: 2,
         )
         let differentTarget = try request(
             pixelTarget: PixelSize(width: 60, height: 20),
-            scale: 2
+            scale: 2,
         )
         let differentScale = try request(
             pixelTarget: PixelSize(width: 40, height: 20),
-            scale: 3
+            scale: 3,
         )
 
         cache.insert(image, for: original)
@@ -88,28 +88,28 @@ struct ImageCacheTests {
     @Test("removeAll clears every namespace in the configured Store")
     func removeAllClearsConfiguredStore() throws {
         let store = TestImageStore<
-            ImageCacheKey<TestNamespacedURLCacheKey>
+            ImageCacheKey<TestNamespacedURLCacheKey>,
         >()
         let firstCache = ImageCache(
             keyProvider: TestNamespacedURLCacheKeyProvider(
-                namespace: "first"
+                namespace: "first",
             ),
-            store: store
+            store: store,
         )
         let secondCache = ImageCache(
             keyProvider: TestNamespacedURLCacheKeyProvider(
-                namespace: "second"
+                namespace: "second",
             ),
-            store: store
+            store: store,
         )
         let request = try request()
         let firstImage = try TestImageFactory.platformImage(
             width: 1,
-            height: 1
+            height: 1,
         )
         let secondImage = try TestImageFactory.platformImage(
             width: 2,
-            height: 2
+            height: 2,
         )
 
         firstCache.insert(firstImage, for: request)
@@ -146,7 +146,7 @@ struct ImageCacheTests {
         let key = ImageCacheKey(
             resourceKey: request.url.absoluteString,
             pixelTarget: request.pixelTarget,
-            displayScale: request.displayScale
+            displayScale: request.displayScale,
         )
 
         store.insert(try standardPlatformAnimation(), for: key)
@@ -166,15 +166,15 @@ struct ImageCacheTests {
             cgImage: try TestImageFactory.cgImage(
                 width: 1,
                 height: 1,
-                color: .red
-            )
+                color: .red,
+            ),
         )
         let second = NSBitmapImageRep(
             cgImage: try TestImageFactory.cgImage(
                 width: 2,
                 height: 2,
-                color: .blue
-            )
+                color: .blue,
+            ),
         )
         image.addRepresentation(first)
         image.addRepresentation(second)
@@ -187,12 +187,12 @@ struct ImageCacheTests {
 
     private func request(
         pixelTarget: PixelSize? = nil,
-        scale: CGFloat = 2
+        scale: CGFloat = 2,
     ) throws -> ImageRequest {
         try ImageRequest(
             url: URL(string: "https://cdn.example.test/image@2x.png?quality=80")!,
             pixelTarget: pixelTarget,
-            displayScale: scale
+            displayScale: scale,
         )
     }
 
@@ -203,12 +203,12 @@ struct ImageCacheTests {
         return try #require(
             UIImage.animatedImage(
                 with: [first, second],
-                duration: 0.2
-            )
+                duration: 0.2,
+            ),
         )
         #elseif canImport(AppKit)
         return try #require(
-            NSImage(data: TestImageFactory.animatedGIF())
+            NSImage(data: TestImageFactory.animatedGIF()),
         )
         #endif
     }

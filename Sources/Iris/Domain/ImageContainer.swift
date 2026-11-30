@@ -114,7 +114,7 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
             if let byteCount, byteCount <= 0 {
                 throw ImageAnimationError.invalidEstimatedDecodedByteCount(
                     index: index,
-                    byteCount: byteCount
+                    byteCount: byteCount,
                 )
             }
             estimatedDecodedByteCounts.append(byteCount)

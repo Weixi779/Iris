@@ -34,7 +34,7 @@ internal actor KeyedTaskCoalescer<Key: Hashable & Sendable, Output: Sendable> {
 
     internal init(
         onWaiterRegistered: (@Sendable () async -> Void)? = nil,
-        onExecutionFinished: (@Sendable () async -> Void)? = nil
+        onExecutionFinished: (@Sendable () async -> Void)? = nil,
     ) {
         self.onWaiterRegistered = onWaiterRegistered
         self.onExecutionFinished = onExecutionFinished
@@ -48,14 +48,14 @@ internal actor KeyedTaskCoalescer<Key: Hashable & Sendable, Output: Sendable> {
     internal func run(
         key: Key,
         priority: TaskPriority? = nil,
-        operation: @escaping @Sendable () async throws -> Output
+        operation: @escaping @Sendable () async throws -> Output,
     ) async throws -> Output {
         try Task.checkCancellation()
 
         let execution = executions[key] ?? startExecution(
             key: key,
             priority: priority,
-            operation: operation
+            operation: operation,
         )
         let waiter = Waiter()
         execution.waiters[ObjectIdentifier(waiter)] = waiter.continuation
@@ -86,7 +86,7 @@ internal actor KeyedTaskCoalescer<Key: Hashable & Sendable, Output: Sendable> {
     private func startExecution(
         key: Key,
         priority: TaskPriority?,
-        operation: @escaping @Sendable () async throws -> Output
+        operation: @escaping @Sendable () async throws -> Output,
     ) -> Execution {
         let execution = Execution()
         execution.task = Task(priority: priority ?? Task.currentPriority) {
@@ -126,7 +126,7 @@ internal actor KeyedTaskCoalescer<Key: Hashable & Sendable, Output: Sendable> {
 
     @concurrent
     private static func perform(
-        _ operation: @escaping @Sendable () async throws -> Output
+        _ operation: @escaping @Sendable () async throws -> Output,
     ) async -> Result<Output, any Error> {
         do {
             return .success(try await operation())

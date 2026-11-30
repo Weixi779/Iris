@@ -34,7 +34,7 @@ enum PresentationRequestResolution {
     static func resolve(
         url: URL?,
         target: CGSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) -> Self {
         guard let url else { return .none }
         guard displayScale.isFinite, displayScale > 0 else {
@@ -45,7 +45,7 @@ enum PresentationRequestResolution {
         do {
             pixelTarget = try resolvePixelTarget(
                 target,
-                displayScale: displayScale
+                displayScale: displayScale,
             )
         } catch {
             return .failed(error)
@@ -55,7 +55,7 @@ enum PresentationRequestResolution {
             let request = try ImageRequest(
                 url: url,
                 pixelTarget: pixelTarget,
-                displayScale: displayScale
+                displayScale: displayScale,
             )
             return .resolved(request)
         } catch {
@@ -68,7 +68,7 @@ enum PresentationRequestResolution {
 
     private static func resolvePixelTarget(
         _ target: CGSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) throws(PresentationRequestError) -> PixelSize? {
         guard let target else { return nil }
         guard target.width.isFinite,
@@ -85,7 +85,7 @@ enum PresentationRequestResolution {
         }
         guard let pixelTarget = try? PixelSize(
             width: width,
-            height: height
+            height: height,
         ) else {
             throw .invalidTargetSize
         }

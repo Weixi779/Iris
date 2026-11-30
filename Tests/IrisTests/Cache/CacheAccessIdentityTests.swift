@@ -24,36 +24,36 @@ struct CacheAccessIdentityTests {
         let otherEndpoint = CacheEndpointScope()
         let identity = ImageCacheAccessIdentity(
             endpoint: endpoint,
-            key: FirstKey(value: 7)
+            key: FirstKey(value: 7),
         )
 
         #expect(
             identity
                 == ImageCacheAccessIdentity(
                     endpoint: endpoint,
-                    key: FirstKey(value: 7)
-                )
+                    key: FirstKey(value: 7),
+                ),
         )
         #expect(
             identity
                 != ImageCacheAccessIdentity(
                     endpoint: endpoint,
-                    key: FirstKey(value: 8)
-                )
+                    key: FirstKey(value: 8),
+                ),
         )
         #expect(
             identity
                 != ImageCacheAccessIdentity(
                     endpoint: endpoint,
-                    key: SecondKey(value: 7)
-                )
+                    key: SecondKey(value: 7),
+                ),
         )
         #expect(
             identity
                 != ImageCacheAccessIdentity(
                     endpoint: otherEndpoint,
-                    key: FirstKey(value: 7)
-                )
+                    key: FirstKey(value: 7),
+                ),
         )
     }
 
@@ -63,29 +63,29 @@ struct CacheAccessIdentityTests {
         let otherEndpoint = CacheEndpointScope()
         let identity = ImageDataCacheAccessIdentity(
             endpoint: endpoint,
-            key: FirstKey(value: 7)
+            key: FirstKey(value: 7),
         )
 
         #expect(
             identity
                 == ImageDataCacheAccessIdentity(
                     endpoint: endpoint,
-                    key: FirstKey(value: 7)
-                )
+                    key: FirstKey(value: 7),
+                ),
         )
         #expect(
             identity
                 != ImageDataCacheAccessIdentity(
                     endpoint: endpoint,
-                    key: SecondKey(value: 7)
-                )
+                    key: SecondKey(value: 7),
+                ),
         )
         #expect(
             identity
                 != ImageDataCacheAccessIdentity(
                     endpoint: otherEndpoint,
-                    key: FirstKey(value: 7)
-                )
+                    key: FirstKey(value: 7),
+                ),
         )
     }
 }

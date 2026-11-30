@@ -29,15 +29,15 @@ struct NetworkImageViewTests {
                 containers: [
                     0x01: ImageContainer(
                         image: expectedImage,
-                        animation: .poster
+                        animation: .poster,
                     ),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let request = try ImageRequest(
             url: TestURL.first,
-            displayScale: 2
+            displayScale: 2,
         )
 
         view.setImage(request)
@@ -58,13 +58,13 @@ struct NetworkImageViewTests {
                 provider: provider,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let request = try ImageRequest(
             url: TestURL.first,
-            displayScale: 1
+            displayScale: 1,
         )
 
         view.setImage(request)
@@ -86,7 +86,7 @@ struct NetworkImageViewTests {
             gates: [
                 TestURL.first: firstGate,
                 TestURL.second: secondGate,
-            ]
+            ],
         )
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
@@ -95,17 +95,17 @@ struct NetworkImageViewTests {
                 containers: [
                     0x01: ImageContainer(image: firstImage, animation: .poster),
                     0x02: ImageContainer(image: secondImage, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let firstRequest = try ImageRequest(
             url: TestURL.first,
-            displayScale: 1
+            displayScale: 1,
         )
         let secondRequest = try ImageRequest(
             url: TestURL.second,
-            displayScale: 1
+            displayScale: 1,
         )
 
         view.setImage(firstRequest)
@@ -136,13 +136,13 @@ struct NetworkImageViewTests {
                 provider: provider,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let request = try ImageRequest(
             url: TestURL.first,
-            displayScale: 1
+            displayScale: 1,
         )
 
         view.setImage(request)
@@ -167,12 +167,12 @@ struct NetworkImageViewTests {
         await gate.succeed(with: Data([0x01]))
         let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
         let decoder = RecordingPresentationDecoder(
-            container: ImageContainer(image: image, animation: .poster)
+            container: ImageContainer(image: image, animation: .poster),
         )
         let renderer = RecordingImageViewRenderer()
         let pipeline = ImagePipeline(
             networkProvider: provider,
-            decoders: [decoder]
+            decoders: [decoder],
         )
         let view = NetworkImageView(pipeline: pipeline, renderer: renderer)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -186,7 +186,7 @@ struct NetworkImageViewTests {
         let input = try #require(await decoder.lastInput)
         let expectedPixelTarget = try PixelSize(
             width: UInt64((target.width * expectedScale).rounded(.up)),
-            height: UInt64((target.height * expectedScale).rounded(.up))
+            height: UInt64((target.height * expectedScale).rounded(.up)),
         )
         #expect(input.pixelTarget == expectedPixelTarget)
         #expect(input.displayScale == expectedScale)
@@ -200,7 +200,7 @@ struct NetworkImageViewTests {
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(provider: provider, containers: [:]),
-            renderer: renderer
+            renderer: renderer,
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         window.addSubview(view)
@@ -225,9 +225,9 @@ struct NetworkImageViewTests {
                 provider: provider,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
 
         view.setImage(with: TestURL.first)
@@ -256,9 +256,9 @@ struct NetworkImageViewTests {
                 provider: provider,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
         window.addSubview(view)
@@ -285,13 +285,13 @@ struct NetworkImageViewTests {
                 provider: provider,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
-                ]
+                ],
             ),
-            renderer: renderer
+            renderer: renderer,
         )
         let request = try ImageRequest(
             url: TestURL.first,
-            displayScale: 1
+            displayScale: 1,
         )
 
         view.setImage(request)
@@ -304,11 +304,11 @@ struct NetworkImageViewTests {
 
     private func presentationPipeline(
         provider: some ImageNetworkProvider,
-        containers: [UInt8: ImageContainer]
+        containers: [UInt8: ImageContainer],
     ) -> ImagePipeline {
         ImagePipeline(
             networkProvider: provider,
-            decoders: [BytePresentationDecoder(containers: containers)]
+            decoders: [BytePresentationDecoder(containers: containers)],
         )
     }
 }
@@ -378,7 +378,7 @@ private actor ResponseGate {
     private var outcome: Result<ImageNetworkResponse, PresentationTestError>?
     private var responseContinuation: CheckedContinuation<
         Result<ImageNetworkResponse, PresentationTestError>,
-        Never
+        Never,
     >?
     private var startContinuations: [CheckedContinuation<Void, Never>] = []
     private var completionContinuations: [CheckedContinuation<Void, Never>] = []
@@ -412,8 +412,8 @@ private actor ResponseGate {
     func succeed(with data: Data) {
         finish(
             with: .success(
-                ImageNetworkResponse(data: data, urlResponse: nil)
-            )
+                ImageNetworkResponse(data: data, urlResponse: nil),
+            ),
         )
     }
 
@@ -432,7 +432,7 @@ private actor ResponseGate {
     }
 
     private func finish(
-        with outcome: Result<ImageNetworkResponse, PresentationTestError>
+        with outcome: Result<ImageNetworkResponse, PresentationTestError>,
     ) {
         guard case nil = self.outcome else { return }
         self.outcome = outcome
@@ -447,7 +447,7 @@ private struct BytePresentationDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) -> ImageContainer? {
         guard let byte = data.first else { return nil }
         return containers[byte]
@@ -470,11 +470,11 @@ private actor RecordingPresentationDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) -> ImageContainer? {
         lastInput = Input(
             pixelTarget: pixelTarget,
-            displayScale: displayScale
+            displayScale: displayScale,
         )
         return container
     }

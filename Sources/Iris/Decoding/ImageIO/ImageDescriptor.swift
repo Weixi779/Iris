@@ -17,7 +17,7 @@ struct ImageDescriptor: Sendable {
     var animationKind: ImageFormatProbe.AnimationKind {
         ImageFormatProbe.animationKind(
             typeIdentifier: typeIdentifier,
-            frameCount: frameCount
+            frameCount: frameCount,
         )
     }
 
@@ -30,7 +30,7 @@ struct ImageDescriptor: Sendable {
         typeIdentifier: String,
         frameCount: Int,
         pixelSize: PixelSize,
-        orientation: UInt32
+        orientation: UInt32,
     ) throws {
         guard !typeIdentifier.isEmpty,
               frameCount > 0,
@@ -51,12 +51,12 @@ struct ImageDescriptor: Sendable {
         source: CGImageSource,
         typeIdentifier: String,
         frameCount: Int,
-        index: Int = 0
+        index: Int = 0,
     ) throws {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(
             source,
             index,
-            nil
+            nil,
         ) as? [CFString: Any],
             let width = Self.positiveInteger(properties[kCGImagePropertyPixelWidth]),
             let height = Self.positiveInteger(properties[kCGImagePropertyPixelHeight])
@@ -73,14 +73,14 @@ struct ImageDescriptor: Sendable {
             typeIdentifier: typeIdentifier,
             frameCount: frameCount,
             pixelSize: PixelSize(validWidth: width, height: height),
-            orientation: UInt32(orientation)
+            orientation: UInt32(orientation),
         )
     }
 
     init(
         gifData data: Data,
         typeIdentifier: String,
-        frameCount: Int
+        frameCount: Int,
     ) throws {
         guard data.count >= 10 else {
             throw ImageDecodingError.corruptedData
@@ -97,7 +97,7 @@ struct ImageDescriptor: Sendable {
             typeIdentifier: typeIdentifier,
             frameCount: frameCount,
             pixelSize: PixelSize(validWidth: width, height: height),
-            orientation: 1
+            orientation: 1,
         )
     }
 
@@ -138,11 +138,11 @@ extension PixelSize {
 
         let fittedWidth = min(
             target.width,
-            max(1, UInt64((Double(width) * ratio).rounded(.down)))
+            max(1, UInt64((Double(width) * ratio).rounded(.down))),
         )
         let fittedHeight = min(
             target.height,
-            max(1, UInt64((Double(height) * ratio).rounded(.down)))
+            max(1, UInt64((Double(height) * ratio).rounded(.down))),
         )
         return Self(validWidth: fittedWidth, height: fittedHeight)
     }

@@ -16,7 +16,7 @@ struct NetworkProviderTests {
     func defaultResponseCapIsFinite() {
         #expect(IrisNetworkProvider.defaultMaximumResponseByteCount > 0)
         #expect(
-            IrisNetworkProvider.defaultMaximumResponseByteCount <= 200 * 1_024 * 1_024
+            IrisNetworkProvider.defaultMaximumResponseByteCount <= 200 * 1_024 * 1_024,
         )
     }
 
@@ -24,7 +24,7 @@ struct NetworkProviderTests {
     func rejectsInvalidExplicitResponseCap(maximumResponseByteCount: Int) {
         do {
             _ = try IrisNetworkProvider(
-                maximumResponseByteCount: maximumResponseByteCount
+                maximumResponseByteCount: maximumResponseByteCount,
             )
             Issue.record("Expected an invalid response cap error")
         } catch let error as IrisNetworkProvider.Error {
@@ -45,7 +45,7 @@ struct NetworkProviderTests {
             started.signal()
             request.send(
                 statusCode: 200,
-                data: Data([1, 2, 3])
+                data: Data([1, 2, 3]),
             )
         }
         let provider = try makeProvider()
@@ -62,7 +62,7 @@ struct NetworkProviderTests {
     @Test("Default request identity uses the complete URL")
     func requestIdentityUsesCompleteURL() async throws {
         let url = try #require(
-            URL(string: "https://cdn.example.com/image@200x200.png?quality=80&v=2")
+            URL(string: "https://cdn.example.com/image@200x200.png?quality=80&v=2"),
         )
         let provider = IrisNetworkProvider()
 
@@ -110,7 +110,7 @@ struct NetworkProviderTests {
         weak let weakTransport = transport
         var provider: IrisNetworkProvider? = IrisNetworkProvider(transport: transport!)
         var request: ImageNetworkRequest? = try await provider?.request(
-            for: ProviderTestURL.value
+            for: ProviderTestURL.value,
         )
 
         transport = nil
@@ -131,7 +131,7 @@ struct NetworkProviderTests {
         configuration.protocolClasses = [ProviderURLProtocol.self]
         return IrisSessionTransport(
             configuration: configuration,
-            maximumResponseByteCount: 1_024
+            maximumResponseByteCount: 1_024,
         )
     }
 }
@@ -144,7 +144,7 @@ private final class ProviderURLProtocol: URLProtocol, @unchecked Sendable {
 
     static func makeRequest(start: @escaping Start) -> URLRequest {
         let url = URL(
-            string: "https://iris.tests/provider/\(UUID().uuidString)"
+            string: "https://iris.tests/provider/\(UUID().uuidString)",
         )!
         lock.lock()
         starts[url] = start
@@ -175,7 +175,7 @@ private final class ProviderURLProtocol: URLProtocol, @unchecked Sendable {
             url: request.url!,
             statusCode: statusCode,
             httpVersion: "HTTP/1.1",
-            headerFields: nil
+            headerFields: nil,
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)

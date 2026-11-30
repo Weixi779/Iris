@@ -108,10 +108,10 @@ final class DefaultImageMemoryStore: ImageStoring, @unchecked Sendable {
         for representation in representations {
             guard let bitmap = representation as? NSBitmapImageRep else { return nil }
             let (planeCost, planeOverflow) = bitmap.bytesPerRow.multipliedReportingOverflow(
-                by: bitmap.pixelsHigh
+                by: bitmap.pixelsHigh,
             )
             let (cost, costOverflow) = planeCost.multipliedReportingOverflow(
-                by: bitmap.isPlanar ? bitmap.samplesPerPixel : 1
+                by: bitmap.isPlanar ? bitmap.samplesPerPixel : 1,
             )
             let (sum, sumOverflow) = total.addingReportingOverflow(cost)
             guard !planeOverflow, !costOverflow, !sumOverflow, cost > 0 else { return nil }

@@ -16,8 +16,10 @@ struct ImagePrefetchTests {
     @Test("A batch deduplicates requests, bounds active loads and preserves result order")
     func boundedBatch() async throws {
         let release = TestGate()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4),
-                                       release: release)
+        let provider = FeatureProvider(
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
+            release: release,
+        )
         let caches = try await DefaultImageCaches()
         let pipeline = ImagePipeline(networkProvider: provider, imageCache: caches.imageCache)
         let requests = (0..<5).map { featureRequest("bounded-\($0)") }
@@ -38,8 +40,10 @@ struct ImagePrefetchTests {
     @Test("One failed image is reported while the rest of the batch completes")
     func partialFailure() async throws {
         let requests = (0..<3).map { featureRequest("result-\($0)") }
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4),
-                                       failures: [requests[1].url])
+        let provider = FeatureProvider(
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
+            failures: [requests[1].url],
+        )
         let pipeline = ImagePipeline(networkProvider: provider)
         let results = try await pipeline.prefetch(requests, maxConcurrentRequestCount: 1)
 
@@ -77,8 +81,10 @@ struct ImagePrefetchTests {
     @Test("Cancelling a batch stops queued requests and cancels its active consumer")
     func batchCancellation() async throws {
         let release = TestGate()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4),
-                                       release: release)
+        let provider = FeatureProvider(
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
+            release: release,
+        )
         let pipeline = ImagePipeline(networkProvider: provider)
         let requests = (0..<3).map { featureRequest("cancel-\($0)") }
         let task = Task { try await pipeline.prefetch(requests, maxConcurrentRequestCount: 1) }
@@ -95,8 +101,11 @@ struct ImagePrefetchTests {
     func cancellationPreservesVisibleLoad() async throws {
         let release = TestGate()
         let compared = TestGate()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4),
-                                       release: release, compared: compared)
+        let provider = FeatureProvider(
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
+            release: release,
+            compared: compared,
+        )
         let pipeline = ImagePipeline(networkProvider: provider)
         let request = featureRequest("visible")
         let prefetch = Task { try await pipeline.prefetch([request]) }

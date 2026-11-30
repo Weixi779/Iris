@@ -37,7 +37,7 @@ struct ImageAnimationTimeline {
 
     func position(at elapsed: Duration) -> Position {
         let division = divide(
-            max(.zero, elapsed)
+            max(.zero, elapsed),
         )
 
         if case let .finite(additionalRepeatCount) = repetition {
@@ -45,7 +45,7 @@ struct ImageAnimationTimeline {
                 return Position(
                     frameIndex: frameCount - 1,
                     nextFrameIndex: nil,
-                    isCompleted: true
+                    isCompleted: true,
                 )
             }
         }
@@ -57,15 +57,15 @@ struct ImageAnimationTimeline {
             frameIndex: frameIndex,
             nextFrameIndex: nextFrameIndex(
                 after: frameIndex,
-                cycle: division.quotient
+                cycle: division.quotient,
             ),
-            isCompleted: false
+            isCompleted: false,
         )
     }
 
     private func nextFrameIndex(
         after frameIndex: Int,
-        cycle: CycleCount
+        cycle: CycleCount,
     ) -> Int? {
         guard frameIndex == frameCount - 1 else {
             return frameIndex + 1
@@ -81,7 +81,7 @@ struct ImageAnimationTimeline {
 
     private func divide(_ dividend: Duration) -> (
         quotient: CycleCount,
-        remainder: Duration
+        remainder: Duration,
     ) {
         guard dividend >= iterationDuration else {
             return (.exact(0), dividend)
@@ -90,7 +90,7 @@ struct ImageAnimationTimeline {
         var quotient = CycleCount.exact(0)
         var remainder = dividend
         for (power, chunk) in divisionChunks.enumerated().reversed()
-        where chunk <= remainder {
+            where chunk <= remainder {
             remainder -= chunk
             quotient = quotient.adding(powerOfTwo: power)
         }
@@ -111,7 +111,7 @@ struct ImageAnimationTimeline {
 
     private static let maximumDuration = Duration(
         secondsComponent: Int64.max,
-        attosecondsComponent: 999_999_999_999_999_999
+        attosecondsComponent: 999_999_999_999_999_999,
     )
 }
 

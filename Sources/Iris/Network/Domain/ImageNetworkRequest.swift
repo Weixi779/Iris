@@ -15,7 +15,7 @@ public struct ImageNetworkRequest: Sendable {
 
     public init(
         identity: ImageNetworkRequestIdentity,
-        operation: @escaping @Sendable () async throws -> ImageNetworkResponse
+        operation: @escaping @Sendable () async throws -> ImageNetworkResponse,
     ) {
         self.identity = identity
         self.operation = operation

@@ -44,7 +44,7 @@ public struct ImageRequest: Hashable, Sendable {
         url: URL,
         pixelTarget: PixelSize? = nil,
         displayScale: CGFloat,
-        processors: [ImageProcessor] = []
+        processors: [ImageProcessor] = [],
     ) throws(ImageRequestError) {
         guard displayScale.isFinite, displayScale > 0 else {
             throw .invalidDisplayScale

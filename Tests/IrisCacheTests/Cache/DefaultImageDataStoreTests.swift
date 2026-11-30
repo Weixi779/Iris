@@ -12,8 +12,10 @@ import Testing
 
 @Suite("Default disk cache recovery", .timeLimit(.minutes(1)))
 struct DefaultImageDataStoreTests {
-    @Test("A failed replacement reconciles the published value before the next operation",
-          arguments: [FileOperation.publish, .afterPublish])
+    @Test(
+        "A failed replacement reconciles the published value before the next operation",
+        arguments: [FileOperation.publish, .afterPublish],
+    )
     fileprivate func replacementFailure(operation: FileOperation) async throws {
         let fixture = try DiskFixture()
         defer { fixture.cleanUp() }
@@ -213,13 +215,17 @@ private struct DiskFixture {
     func store(
         byteLimit: Int = 256 * 1024 * 1024,
         timeToLive: Duration? = nil,
-        timeToIdle: Duration? = nil
+        timeToIdle: Duration? = nil,
     ) async throws -> DefaultImageDataStore {
         try await DefaultImageDataStore(
-            configuration: .init(directory: directory, byteLimit: byteLimit,
-                                 timeToLive: timeToLive, timeToIdle: timeToIdle),
+            configuration: .init(
+                directory: directory,
+                byteLimit: byteLimit,
+                timeToLive: timeToLive,
+                timeToIdle: timeToIdle,
+            ),
             fileSystem: fileSystem,
-            now: clock.now
+            now: clock.now,
         )
     }
 

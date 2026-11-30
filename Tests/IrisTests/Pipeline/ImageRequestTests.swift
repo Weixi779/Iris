@@ -25,7 +25,7 @@ struct ImageRequestTests {
     func originalSize() throws {
         let request = try ImageRequest(
             url: TestURL.value,
-            displayScale: 3
+            displayScale: 3,
         )
 
         #expect(request.pixelTarget == nil)
@@ -38,7 +38,7 @@ struct ImageRequestTests {
         let request = try ImageRequest(
             url: TestURL.value,
             pixelTarget: pixelTarget,
-            displayScale: 2
+            displayScale: 2,
         )
 
         #expect(request.pixelTarget == pixelTarget)
@@ -60,7 +60,7 @@ struct ImageRequestTests {
             #expect(throws: ImageRequestError.invalidDisplayScale) {
                 try ImageRequest(
                     url: TestURL.value,
-                    displayScale: displayScale
+                    displayScale: displayScale,
                 )
             }
         }
@@ -72,60 +72,60 @@ struct ImageRequestTests {
         let base = try ImageRequest(
             url: TestURL.value,
             pixelTarget: PixelSize(width: 20, height: 20),
-            displayScale: 2
+            displayScale: 2,
         )
         let same = try ImageRequest(
             url: URL(string: "https://other.test/image.png")!,
             pixelTarget: PixelSize(width: 20, height: 20),
-            displayScale: 2
+            displayScale: 2,
         )
         let differentTarget = try ImageRequest(
             url: TestURL.value,
             pixelTarget: PixelSize(width: 40, height: 20),
-            displayScale: 2
+            displayScale: 2,
         )
         let differentScale = try ImageRequest(
             url: TestURL.value,
             pixelTarget: PixelSize(width: 20, height: 20),
-            displayScale: 3
+            displayScale: 3,
         )
 
         let identity = DecodeWorkIdentity(
             encodedData: encodedData,
             pixelTarget: base.pixelTarget,
-            displayScale: base.displayScale
+            displayScale: base.displayScale,
         )
         #expect(
             identity
                 == DecodeWorkIdentity(
                     encodedData: encodedData,
                     pixelTarget: same.pixelTarget,
-                    displayScale: same.displayScale
-                )
+                    displayScale: same.displayScale,
+                ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: encodedData,
                     pixelTarget: differentTarget.pixelTarget,
-                    displayScale: differentTarget.displayScale
-                )
+                    displayScale: differentTarget.displayScale,
+                ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: encodedData,
                     pixelTarget: differentScale.pixelTarget,
-                    displayScale: differentScale.displayScale
-                )
+                    displayScale: differentScale.displayScale,
+                ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: EncodedDataWorkIdentity(),
                     pixelTarget: base.pixelTarget,
-                    displayScale: base.displayScale
-                )
+                    displayScale: base.displayScale,
+                ),
         )
     }
 }

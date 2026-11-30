@@ -41,7 +41,7 @@ struct NetworkImageRequestResolutionTests {
 
         let resolution = NetworkImageInput.url(
             url,
-            target: CGSize(width: 20, height: 10)
+            target: CGSize(width: 20, height: 10),
         )
         .resolve(displayScale: 3)
 
@@ -60,7 +60,7 @@ struct NetworkImageRequestResolutionTests {
         let request = try ImageRequest(
             url: #require(URL(string: "https://example.test/resolved.png")),
             pixelTarget: PixelSize(width: 24, height: 16),
-            displayScale: 2
+            displayScale: 2,
         )
 
         let resolution = NetworkImageInput.request(request)
@@ -92,7 +92,7 @@ struct NetworkImageRequestResolutionTests {
         let url = try #require(URL(string: "https://example.test/invalid.png"))
         let resolution = NetworkImageInput.url(
             url,
-            target: CGSize(width: -1, height: 10)
+            target: CGSize(width: -1, height: 10),
         )
         .resolve(displayScale: 2)
 
@@ -108,7 +108,7 @@ struct NetworkImageRequestResolutionTests {
         let url = try #require(URL(string: "https://example.test/overflow.png"))
         let resolution = NetworkImageInput.url(
             url,
-            target: CGSize(width: CGFloat(UInt64.max), height: 1)
+            target: CGSize(width: CGFloat(UInt64.max), height: 1),
         )
         .resolve(displayScale: 1)
 
@@ -124,12 +124,12 @@ struct NetworkImageRequestResolutionTests {
         let url = try #require(URL(string: "https://example.test/canonical.png"))
         let first = NetworkImageInput.url(
             url,
-            target: CGSize(width: 1.1, height: 2.1)
+            target: CGSize(width: 1.1, height: 2.1),
         )
         .resolve(displayScale: 2)
         let second = NetworkImageInput.url(
             url,
-            target: CGSize(width: 1.4, height: 2.4)
+            target: CGSize(width: 1.4, height: 2.4),
         )
         .resolve(displayScale: 2)
 

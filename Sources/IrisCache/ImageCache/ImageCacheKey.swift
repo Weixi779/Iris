@@ -25,7 +25,7 @@ public struct ImageCacheKey<ResourceKey: Hashable & Sendable>: Hashable, Sendabl
         resourceKey: ResourceKey,
         pixelTarget: PixelSize?,
         displayScale: CGFloat,
-        processorIdentifiers: [String] = []
+        processorIdentifiers: [String] = [],
     ) {
         self.resourceKey = resourceKey
         self.pixelTarget = pixelTarget

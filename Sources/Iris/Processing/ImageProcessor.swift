@@ -23,7 +23,7 @@ public struct ImageProcessor: Hashable, Sendable {
 
     public init(
         identifier: String,
-        process: @escaping @Sendable (PlatformImage) async throws -> PlatformImage
+        process: @escaping @Sendable (PlatformImage) async throws -> PlatformImage,
     ) {
         precondition(!identifier.isEmpty, "A processor identifier must not be empty")
         self.identifier = identifier

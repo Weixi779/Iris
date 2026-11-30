@@ -108,7 +108,7 @@ struct TestNamespacedURLCacheKeyProvider: CacheKeyProviding {
     func key(for input: URL) -> TestNamespacedURLCacheKey {
         TestNamespacedURLCacheKey(
             namespace: namespace,
-            url: input.absoluteString
+            url: input.absoluteString,
         )
     }
 }

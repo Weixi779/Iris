@@ -12,7 +12,7 @@ public struct PixelSize: Hashable, Sendable {
 
     public init(
         width: UInt64,
-        height: UInt64
+        height: UInt64,
     ) throws(PixelSizeError) {
         guard width > 0, height > 0 else {
             throw .zeroDimension
@@ -24,7 +24,7 @@ public struct PixelSize: Hashable, Sendable {
     init(validWidth width: UInt64, height: UInt64) {
         precondition(
             width > 0 && height > 0,
-            "PixelSize dimensions must be positive"
+            "PixelSize dimensions must be positive",
         )
         self.width = width
         self.height = height

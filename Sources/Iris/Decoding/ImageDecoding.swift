@@ -26,7 +26,7 @@ public protocol ImageDecoding: Sendable {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) async throws -> ImageContainer?
 }
 

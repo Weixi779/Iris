@@ -36,7 +36,7 @@ struct IrisSessionTransportTests {
             url: TransportTestURL.value,
             mimeType: "image/png",
             expectedContentLength: expectedData.count,
-            textEncodingName: nil
+            textEncodingName: nil,
         )
         let request = TestURLProtocol.makeRequest { request in
             request.send(response: expectedResponse)
@@ -52,7 +52,8 @@ struct IrisSessionTransportTests {
         #expect(response.urlResponse?.url == expectedResponse.url)
         #expect(response.urlResponse?.mimeType == expectedResponse.mimeType)
         #expect(
-            response.urlResponse?.expectedContentLength == expectedResponse.expectedContentLength)
+            response.urlResponse?.expectedContentLength == expectedResponse.expectedContentLength,
+        )
     }
 
     @Test("Task-specific collectors keep responses isolated")
@@ -65,8 +66,8 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: firstData.count,
-                    textEncodingName: nil
-                )
+                    textEncodingName: nil,
+                ),
             )
             request.send(data: firstData)
             request.finish()
@@ -77,8 +78,8 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: secondData.count,
-                    textEncodingName: nil
-                )
+                    textEncodingName: nil,
+                ),
             )
             request.send(data: secondData.prefix(2))
             request.send(data: secondData.suffix(2))
@@ -108,19 +109,20 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: -1,
-                    textEncodingName: nil
-                ))
+                    textEncodingName: nil,
+                ),
+            )
             for chunk in chunks {
                 request.send(data: chunk)
             }
             request.finish()
         }
         let transport = try makeTransport(
-            maximumResponseByteCount: expectedData.count
+            maximumResponseByteCount: expectedData.count,
         )
 
         let response = try await transport.send(
-            request
+            request,
         )
 
         #expect(response.data == expectedData)
@@ -138,17 +140,18 @@ struct IrisSessionTransportTests {
                         url: TransportTestURL.value,
                         mimeType: "image/png",
                         expectedContentLength: -1,
-                        textEncodingName: nil
-                    ))
+                        textEncodingName: nil,
+                    ),
+                )
                 for byte in UInt8(0)...UInt8(3) {
                     request.send(data: Data(repeating: byte, count: chunkByteCount))
                 }
                 request.finish()
             },
-            stop: { stopped.signal() }
+            stop: { stopped.signal() },
         )
         let transport = try makeTransport(
-            maximumResponseByteCount: maximumResponseByteCount
+            maximumResponseByteCount: maximumResponseByteCount,
         )
 
         do {
@@ -157,7 +160,7 @@ struct IrisSessionTransportTests {
         } catch let error as IrisNetworkProvider.Error {
             expectAccumulatedBytesError(
                 error,
-                maximumResponseByteCount: maximumResponseByteCount
+                maximumResponseByteCount: maximumResponseByteCount,
             )
         }
         await stopped.wait()
@@ -172,8 +175,9 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     mimeType: nil,
                     expectedContentLength: -1,
-                    textEncodingName: nil
-                ))
+                    textEncodingName: nil,
+                ),
+            )
             request.send(data: data.prefix(3))
             request.send(data: data.suffix(1))
             request.finish()
@@ -195,13 +199,14 @@ struct IrisSessionTransportTests {
                         url: TransportTestURL.value,
                         mimeType: nil,
                         expectedContentLength: -1,
-                        textEncodingName: nil
-                    ))
+                        textEncodingName: nil,
+                    ),
+                )
                 request.send(data: Data([1, 2, 3, 4]))
                 request.send(data: Data([5]))
                 request.finish()
             },
-            stop: { stopped.signal() }
+            stop: { stopped.signal() },
         )
         let transport = try makeTransport(maximumResponseByteCount: 4)
 
@@ -211,7 +216,7 @@ struct IrisSessionTransportTests {
         } catch let error as IrisNetworkProvider.Error {
             expectAccumulatedBytesError(
                 error,
-                maximumResponseByteCount: 4
+                maximumResponseByteCount: 4,
             )
         }
         await stopped.wait()
@@ -225,8 +230,9 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     statusCode: 200,
                     httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Length": "5"]
-                )!)
+                    headerFields: ["Content-Length": "5"],
+                )!,
+            )
             request.finish()
         }
         let transport = try makeTransport(maximumResponseByteCount: 4)
@@ -238,7 +244,7 @@ struct IrisSessionTransportTests {
             guard
                 case .declaredContentLengthExceedsLimit(
                     let maximumResponseByteCount,
-                    let declaredContentLength
+                    let declaredContentLength,
                 ) = error
             else {
                 Issue.record("Expected declared-length admission, got \(error)")
@@ -253,13 +259,13 @@ struct IrisSessionTransportTests {
     func declaredContentLengthDiagnosticDoesNotNarrow() {
         let error = IrisSessionTransport.admissionError(
             expectedContentLength: Int64.max,
-            maximumResponseByteCount: 4
+            maximumResponseByteCount: 4,
         )
 
         guard
             case .declaredContentLengthExceedsLimit(
                 let maximumResponseByteCount,
-                let declaredContentLength
+                let declaredContentLength,
             ) = error
         else {
             Issue.record("Expected declared-length admission, got \(String(describing: error))")
@@ -277,8 +283,9 @@ struct IrisSessionTransportTests {
                     url: TransportTestURL.value,
                     statusCode: 200,
                     httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Length": "1"]
-                )!)
+                    headerFields: ["Content-Length": "1"],
+                )!,
+            )
             request.send(data: Data([1, 2, 3]))
             request.send(data: Data([4, 5]))
             request.finish()
@@ -291,7 +298,7 @@ struct IrisSessionTransportTests {
         } catch let error as IrisNetworkProvider.Error {
             expectAccumulatedBytesError(
                 error,
-                maximumResponseByteCount: 4
+                maximumResponseByteCount: 4,
             )
         }
     }
@@ -307,11 +314,12 @@ struct IrisSessionTransportTests {
                         url: TransportTestURL.value,
                         mimeType: nil,
                         expectedContentLength: -1,
-                        textEncodingName: nil
-                    ))
+                        textEncodingName: nil,
+                    ),
+                )
                 started.signal()
             },
-            stop: { stopped.signal() }
+            stop: { stopped.signal() },
         )
         let transport = try makeTransport(maximumResponseByteCount: 16)
         let task = Task {
@@ -336,21 +344,21 @@ struct IrisSessionTransportTests {
         let secondStopped = AsyncTestSignal()
         let firstRequest = TestURLProtocol.makeRequest(
             start: { _ in },
-            stop: { firstStopped.signal() }
+            stop: { firstStopped.signal() },
         )
         let secondRequest = TestURLProtocol.makeRequest(
             start: { _ in },
-            stop: { secondStopped.signal() }
+            stop: { secondStopped.signal() },
         )
         let firstProtocol = TestURLProtocol(
             request: firstRequest,
             cachedResponse: nil,
-            client: nil
+            client: nil,
         )
         let secondProtocol = TestURLProtocol(
             request: secondRequest,
             cachedResponse: nil,
-            client: nil
+            client: nil,
         )
         firstProtocol.startLoading()
         secondProtocol.startLoading()
@@ -363,19 +371,19 @@ struct IrisSessionTransportTests {
     }
 
     private func makeTransport(
-        maximumResponseByteCount: Int
+        maximumResponseByteCount: Int,
     ) throws -> IrisSessionTransport {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [TestURLProtocol.self]
         return IrisSessionTransport(
             configuration: configuration,
-            maximumResponseByteCount: maximumResponseByteCount
+            maximumResponseByteCount: maximumResponseByteCount,
         )
     }
 
     private func expectAccumulatedBytesError(
         _ error: IrisNetworkProvider.Error,
-        maximumResponseByteCount: Int
+        maximumResponseByteCount: Int,
     ) {
         guard
             case .accumulatedBytesExceedLimit(
@@ -384,7 +392,7 @@ struct IrisSessionTransportTests {
                 let
                     receivedByteCount,
                 let
-                    incomingByteCount
+                    incomingByteCount,
             ) = error
         else {
             Issue.record("Expected accumulated-byte admission, got \(error)")
@@ -416,7 +424,7 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
 
     static func makeRequest(
         start: @escaping Start,
-        stop: @escaping Stop = {}
+        stop: @escaping Stop = {},
     ) -> URLRequest {
         let identifier = UUID().uuidString
         lock.lock()
@@ -440,7 +448,7 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
         guard let plan = Self.takePlan(for: request) else {
             client?.urlProtocol(
                 self,
-                didFailWithError: URLError(.resourceUnavailable)
+                didFailWithError: URLError(.resourceUnavailable),
             )
             return
         }
@@ -474,7 +482,7 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
     private static func takePlan(for request: URLRequest) -> Plan? {
         guard
             let identifier = request.value(
-                forHTTPHeaderField: planHeaderField
+                forHTTPHeaderField: planHeaderField,
             )
         else {
             return nil

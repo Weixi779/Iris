@@ -46,7 +46,7 @@ struct ImageProcessingTests {
     func processorCancellation() async throws {
         let processor = ImageProcessor(identifier: "test.cancellation") { _ in throw CancellationError() }
         let pipeline = ImagePipeline(networkProvider: FeatureProvider(
-            data: try TestImageFactory.encodedImage(width: 8, height: 4)
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
         ))
         await #expect(throws: CancellationError.self) {
             _ = try await pipeline.image(for: featureRequest("cancel-operation", processors: [processor]))
@@ -74,9 +74,12 @@ struct ImageProcessingTests {
         let caches = try await DefaultImageCaches()
         let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4))
         let pipeline = ImagePipeline(networkProvider: provider, imageCache: caches.imageCache)
-        let request = try ImageRequest(url: featureRequest("ordered").url,
-                                       pixelTarget: PixelSize(width: 4, height: 4),
-                                       displayScale: 2, processors: processors)
+        let request = try ImageRequest(
+            url: featureRequest("ordered").url,
+            pixelTarget: PixelSize(width: 4, height: 4),
+            displayScale: 2,
+            processors: processors,
+        )
 
         #expect(try await pipeline.image(for: request).image === final)
         #expect(try await pipeline.image(for: request).image === final)
@@ -168,8 +171,11 @@ struct ImageProcessingTests {
         let release = TestGate()
         let compared = TestGate()
         let calls = FeatureCalls()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4),
-                                       release: release, compared: compared)
+        let provider = FeatureProvider(
+            data: try TestImageFactory.encodedImage(width: 8, height: 4),
+            release: release,
+            compared: compared,
+        )
         let pipeline = ImagePipeline(networkProvider: provider)
         let processor = ImageProcessor(identifier: "test.shared") { image in
             await calls.record("process")

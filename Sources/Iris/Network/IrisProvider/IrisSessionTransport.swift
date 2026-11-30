@@ -16,7 +16,7 @@ final class IrisSessionTransport: @unchecked Sendable {
     /// Creates and owns a URLSession from a configuration snapshot.
     init(
         configuration: URLSessionConfiguration,
-        maximumResponseByteCount: Int
+        maximumResponseByteCount: Int,
     ) {
         self.maximumResponseByteCount = maximumResponseByteCount
         session = URLSession(configuration: configuration)
@@ -26,7 +26,7 @@ final class IrisSessionTransport: @unchecked Sendable {
         try Task.checkCancellation()
 
         let collector = IrisResponseCollector(
-            maximumResponseByteCount: maximumResponseByteCount
+            maximumResponseByteCount: maximumResponseByteCount,
         )
         let task = session.dataTask(with: request)
         task.delegate = collector
@@ -35,17 +35,17 @@ final class IrisSessionTransport: @unchecked Sendable {
 
     static func admissionError(
         expectedContentLength: Int64,
-        maximumResponseByteCount: Int
+        maximumResponseByteCount: Int,
     ) -> IrisNetworkProvider.Error? {
         guard expectedContentLength > 0,
-            expectedContentLength > Int64(maximumResponseByteCount)
+              expectedContentLength > Int64(maximumResponseByteCount)
         else {
             return nil
         }
 
         return .declaredContentLengthExceedsLimit(
             maximumResponseByteCount: maximumResponseByteCount,
-            declaredContentLength: expectedContentLength
+            declaredContentLength: expectedContentLength,
         )
     }
 }

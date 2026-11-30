@@ -22,7 +22,7 @@ final class NetworkImageLoader: ObservableObject {
 
     func apply(
         _ resolution: PresentationRequestResolution,
-        pipeline: ImagePipeline
+        pipeline: ImagePipeline,
     ) async {
         guard !Task.isCancelled else { return }
 
@@ -40,13 +40,13 @@ final class NetworkImageLoader: ObservableObject {
 
     func load(
         _ request: ImageRequest,
-        pipeline: ImagePipeline
+        pipeline: ImagePipeline,
     ) async {
         guard !Task.isCancelled else { return }
 
         let identity = PresentationLoadIdentity(
             pipeline: pipeline,
-            request: request
+            request: request,
         )
         if requestedIdentity == identity,
            state == .loading || state == .loaded
@@ -70,7 +70,7 @@ final class NetworkImageLoader: ObservableObject {
             presentation = NetworkImagePresentation(
                 identity: ObjectIdentifier(token),
                 loadIdentity: identity,
-                container: container
+                container: container,
             )
             state = .loaded
         } catch {

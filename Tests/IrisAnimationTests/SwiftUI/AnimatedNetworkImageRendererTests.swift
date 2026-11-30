@@ -18,17 +18,17 @@ struct AnimatedNetworkImageRendererTests {
     @Test("The Presentation entry point accepts the animated Renderer")
     func publicEntryPoint() throws {
         let pipeline = ImagePipeline(
-            networkProvider: AnimationEntryPointProvider()
+            networkProvider: AnimationEntryPointProvider(),
         )
         let request = try ImageRequest(
             url: #require(URL(string: "https://example.test/animated.gif")),
-            displayScale: 2
+            displayScale: 2,
         )
 
         let view = NetworkImage(
             request: request,
             pipeline: pipeline,
-            renderer: AnimatedNetworkImageRenderer()
+            renderer: AnimatedNetworkImageRenderer(),
         )
 
         _ = view
@@ -39,49 +39,49 @@ struct AnimatedNetworkImageRendererTests {
         let image = try TestImageFactory.platformImage()
         let firstSource = try AnyImageAnimationSource(
             PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image)
-            )
+                session: PresentationAnimationSession(image: image),
+            ),
         )
         let replacementSource = try AnyImageAnimationSource(
             PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image)
-            )
+                session: PresentationAnimationSession(image: image),
+            ),
         )
         let firstContainer = ImageContainer(
             image: image,
-            animation: .animated(firstSource)
+            animation: .animated(firstSource),
         )
         let firstCopy = firstContainer
         let replacement = ImageContainer(
             image: image,
-            animation: .animated(replacementSource)
+            animation: .animated(replacementSource),
         )
 
         let identity = AnimatedNetworkImageContentIdentity(
             container: firstContainer,
-            prefetchByteLimit: 1
+            prefetchByteLimit: 1,
         )
 
         #expect(
             identity
                 == AnimatedNetworkImageContentIdentity(
                     container: firstCopy,
-                    prefetchByteLimit: 1
-                )
+                    prefetchByteLimit: 1,
+                ),
         )
         #expect(
             identity
                 != AnimatedNetworkImageContentIdentity(
                     container: replacement,
-                    prefetchByteLimit: 1
-                )
+                    prefetchByteLimit: 1,
+                ),
         )
         #expect(
             identity
                 != AnimatedNetworkImageContentIdentity(
                     container: firstContainer,
-                    prefetchByteLimit: 2
-                )
+                    prefetchByteLimit: 2,
+                ),
         )
     }
 
@@ -90,7 +90,7 @@ struct AnimatedNetworkImageRendererTests {
         let image = try TestImageFactory.platformImage()
         let model = NetworkImagePresentationModel(
             container: ImageContainer(image: image, animation: .poster),
-            prefetchByteLimit: 16 * 1024 * 1024
+            prefetchByteLimit: 16 * 1024 * 1024,
         )
 
         model.updatePlayback(isPlayRequested: true, isActive: true)
@@ -105,14 +105,14 @@ struct AnimatedNetworkImageRendererTests {
         let firstFrame = try TestImageFactory.platformImage(width: 2)
         let session = PresentationAnimationSession(image: firstFrame)
         let source = try AnyImageAnimationSource(
-            PresentationAnimationSource(session: session)
+            PresentationAnimationSource(session: session),
         )
         let model = NetworkImagePresentationModel(
             container: ImageContainer(
                 image: poster,
-                animation: .animated(source)
+                animation: .animated(source),
             ),
-            prefetchByteLimit: 0
+            prefetchByteLimit: 0,
         )
 
         model.updatePlayback(isPlayRequested: false, isActive: true)

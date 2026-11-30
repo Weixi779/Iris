@@ -30,7 +30,7 @@ final class NetworkImageBinding {
 
     init(
         pipeline: ImagePipeline,
-        renderer: any ImageViewRendering
+        renderer: any ImageViewRendering,
     ) {
         self.pipeline = pipeline
         self.renderer = renderer
@@ -49,7 +49,7 @@ final class NetworkImageBinding {
 
         let identity = PresentationLoadIdentity(
             pipeline: pipeline,
-            request: request
+            request: request,
         )
         if requestedIdentity == identity,
            executionState == .loading || executionState == .loaded
@@ -93,7 +93,7 @@ final class NetworkImageBinding {
 
     private func startLoad(
         for request: ImageRequest,
-        identity: PresentationLoadIdentity
+        identity: PresentationLoadIdentity,
     ) {
         invalidateLoad()
         requestedIdentity = identity
@@ -118,7 +118,7 @@ final class NetworkImageBinding {
 
     private func completeLoad(
         _ container: ImageContainer,
-        token: PresentationLoadToken
+        token: PresentationLoadToken,
     ) {
         guard loadToken === token, !Task.isCancelled else { return }
 

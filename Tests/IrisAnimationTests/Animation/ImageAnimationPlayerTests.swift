@@ -65,7 +65,7 @@ struct ImageAnimationPlayerTests {
     func promotesPrefetch() async throws {
         let fixture = try PlayerFixture(
             byteCounts: [nil, 1],
-            prefetchByteLimit: 1
+            prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -89,7 +89,7 @@ struct ImageAnimationPlayerTests {
     func finiteEndpoint() async throws {
         let fixture = try PlayerFixture(
             repetition: .finite(additionalRepeatCount: 0),
-            prefetchByteLimit: 0
+            prefetchByteLimit: 0,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -114,7 +114,7 @@ struct ImageAnimationPlayerTests {
         let fixture = try PlayerFixture(
             repetition: .finite(additionalRepeatCount: 0),
             byteCounts: [1, 1],
-            prefetchByteLimit: 1
+            prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -141,7 +141,7 @@ struct ImageAnimationPlayerTests {
         let fixture = try PlayerFixture(
             repetition: .finite(additionalRepeatCount: 1),
             byteCounts: [1, 1],
-            prefetchByteLimit: 1
+            prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -182,7 +182,7 @@ struct ImageAnimationPlayerTests {
     func inactiveReplayPreservesLastSuccessfulFrameUntilFrameZeroArrives() async throws {
         let fixture = try PlayerFixture(
             repetition: .finite(additionalRepeatCount: 0),
-            prefetchByteLimit: 0
+            prefetchByteLimit: 0,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -229,7 +229,7 @@ struct ImageAnimationPlayerTests {
     func prefetchFailureIsNonterminal() async throws {
         let fixture = try PlayerFixture(
             byteCounts: [nil, 1],
-            prefetchByteLimit: 1
+            prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
         await fixture.session.waitForCallCount(1)
@@ -259,7 +259,7 @@ private struct PlayerFixture {
         durations: [Duration] = [.seconds(1), .seconds(1)],
         repetition: ImageAnimationRepetition = .infinite,
         byteCounts: [Int?] = [nil, nil],
-        prefetchByteLimit: UInt
+        prefetchByteLimit: UInt,
     ) throws {
         let poster = try TestImageFactory.platformImage(width: 1)
         let frames = [
@@ -272,20 +272,20 @@ private struct PlayerFixture {
                 frameDurations: durations,
                 repetition: repetition,
                 byteCounts: byteCounts,
-                session: session
-            )
+                session: session,
+            ),
         )
         let recorder = PlayerImageRecorder()
         guard let player = ImageAnimationPlayer(
             container: ImageContainer(
                 image: poster,
-                animation: .animated(source)
+                animation: .animated(source),
             ),
             prefetchByteLimit: prefetchByteLimit,
             onImageChange: { image in
                 recorder.record(image)
             },
-            onRequiresTicksChange: { _ in }
+            onRequiresTicksChange: { _ in },
         ) else {
             throw ControlledPlayerError.expectedAnimatedPlayer
         }

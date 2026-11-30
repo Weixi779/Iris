@@ -21,7 +21,7 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
 
     public init(
         playsAnimation: Bool = true,
-        prefetchByteLimit: UInt = 16 * 1024 * 1024
+        prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
         self.playsAnimation = playsAnimation
         self.prefetchByteLimit = prefetchByteLimit
@@ -31,13 +31,13 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
         AnimatedNetworkImageContent(
             container: container,
             playsAnimation: playsAnimation,
-            prefetchByteLimit: prefetchByteLimit
+            prefetchByteLimit: prefetchByteLimit,
         )
         .id(
             AnimatedNetworkImageContentIdentity(
                 container: container,
-                prefetchByteLimit: prefetchByteLimit
-            )
+                prefetchByteLimit: prefetchByteLimit,
+            ),
         )
     }
 }
@@ -54,7 +54,7 @@ struct AnimatedNetworkImageContentIdentity: Hashable {
 
     init(
         container: ImageContainer,
-        prefetchByteLimit: UInt
+        prefetchByteLimit: UInt,
     ) {
         image = ObjectIdentifier(container.image)
         animation = switch container.animation {
@@ -78,14 +78,14 @@ private struct AnimatedNetworkImageContent: View {
     init(
         container: ImageContainer,
         playsAnimation: Bool,
-        prefetchByteLimit: UInt
+        prefetchByteLimit: UInt,
     ) {
         self.playsAnimation = playsAnimation
         _model = StateObject(
             wrappedValue: NetworkImagePresentationModel(
                 container: container,
-                prefetchByteLimit: prefetchByteLimit
-            )
+                prefetchByteLimit: prefetchByteLimit,
+            ),
         )
     }
 
@@ -115,7 +115,7 @@ private struct AnimatedNetworkImageContent: View {
     private func updatePlayback() {
         model.updatePlayback(
             isPlayRequested: playsAnimation,
-            isActive: isVisible && scenePhase == .active
+            isActive: isVisible && scenePhase == .active,
         )
     }
 }
@@ -125,7 +125,7 @@ private extension View {
     @ViewBuilder
     func networkImageOnChange<Value: Equatable>(
         of value: Value,
-        perform action: @escaping (Value) -> Void
+        perform action: @escaping (Value) -> Void,
     ) -> some View {
         if #available(
             iOS 17.0,
@@ -155,7 +155,7 @@ final class NetworkImagePresentationModel: ObservableObject {
 
     init(
         container: ImageContainer,
-        prefetchByteLimit: UInt
+        prefetchByteLimit: UInt,
     ) {
         let clock = ContinuousClock()
         self.clock = clock
@@ -170,7 +170,7 @@ final class NetworkImagePresentationModel: ObservableObject {
             },
             onRequiresTicksChange: { [weak self] requiresTicks in
                 self?.receive(requiresTicks: requiresTicks)
-            }
+            },
         )
     }
 
@@ -180,7 +180,7 @@ final class NetworkImagePresentationModel: ObservableObject {
 
     func updatePlayback(
         isPlayRequested: Bool,
-        isActive: Bool
+        isActive: Bool,
     ) {
         guard let player else { return }
         player.isPlayRequested = isPlayRequested

@@ -17,19 +17,19 @@ struct ImagePipelineTests {
     func endToEnd() async throws {
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: data)
+            networkProvider: ImmediatePipelineProvider(data: data),
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
             pixelTarget: PixelSize(width: 2, height: 2),
-            displayScale: 1
+            displayScale: 1,
         )
 
         let container = try await pipeline.image(for: request)
 
         #expect(
             try TestImageFactory.pixelSize(of: container.image)
-                == CGSize(width: 2, height: 1)
+                == CGSize(width: 2, height: 1),
         )
         if case .poster = container.animation {
             // Expected.
@@ -43,7 +43,7 @@ struct ImagePipelineTests {
         let recorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster
+            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
@@ -51,18 +51,18 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "first",
                     outcome: .unsupported,
-                    recorder: recorder
+                    recorder: recorder,
                 ),
                 RecordingPipelineDecoder(
                     name: "second",
                     outcome: .decoded(container),
-                    recorder: recorder
+                    recorder: recorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 3
+            displayScale: 3,
         )
 
         _ = try await pipeline.image(for: request)
@@ -73,7 +73,7 @@ struct ImagePipelineTests {
                 == [
                     PipelineDecodeInput(pixelTarget: nil, displayScale: 3),
                     PipelineDecodeInput(pixelTarget: nil, displayScale: 3),
-                ]
+                ],
         )
     }
 
@@ -82,16 +82,16 @@ struct ImagePipelineTests {
         let image = try TestImageFactory.platformImage()
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(
-                data: Data([0x71, 0x6F, 0x69, 0x66])
+                data: Data([0x71, 0x6F, 0x69, 0x66]),
             ),
             decoders: [
                 FakeQOIDecoder(image: image),
                 ImageDecoder(),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         let container = try await pipeline.image(for: request)
@@ -112,18 +112,18 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "claimed",
                     outcome: .failure,
-                    recorder: recorder
+                    recorder: recorder,
                 ),
                 RecordingPipelineDecoder(
                     name: "fallback",
                     outcome: .unsupported,
-                    recorder: recorder
+                    recorder: recorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         await #expect(throws: PipelineDecoderError.claimedFailure) {
@@ -136,11 +136,11 @@ struct ImagePipelineTests {
     func unsupportedFormat() async throws {
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
-            decoders: []
+            decoders: [],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         await #expect(throws: ImageDecodingError.unsupportedFormat) {
@@ -154,16 +154,16 @@ struct ImagePipelineTests {
         let decoderRecorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster
+            animation: .poster,
         )
         let provider = ControlledPipelineProvider(
             data: Data([0x01]),
             identity: ImageNetworkRequestIdentity(
                 ObservedPipelineIdentity(
                     value: 1,
-                    comparisonObserved: networkIdentityCompared
-                )
-            )
+                    comparisonObserved: networkIdentityCompared,
+                ),
+            ),
         )
         let pipeline = ImagePipeline(
             networkProvider: provider,
@@ -171,13 +171,13 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "decoder",
                     outcome: .decoded(container),
-                    recorder: decoderRecorder
+                    recorder: decoderRecorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 2
+            displayScale: 2,
         )
 
         let first = Task { try await pipeline.image(for: request) }
@@ -205,27 +205,27 @@ struct ImagePipelineTests {
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster
+                animation: .poster,
             ),
             started: decodeStarted,
-            release: releaseDecode
+            release: releaseDecode,
         )
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
-            decoders: [ControlledPipelineDecoder(probe: decodeProbe)]
+            decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let firstRequest = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 2
+            displayScale: 2,
         )
         let secondRequest = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 3
+            displayScale: 3,
         )
 
         let encodedData = EncodedImageData(
             data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity()
+            workIdentity: EncodedDataWorkIdentity(),
         )
         // Both calls must use the same snapshot. Otherwise separate encoded
         // identities could hide a missing displayScale in the Decode key.
@@ -239,7 +239,7 @@ struct ImagePipelineTests {
         try await decodeStarted.wait()
 
         #expect(
-            Set(await decodeProbe.invocations.map(\.displayScale)) == [2, 3]
+            Set(await decodeProbe.invocations.map(\.displayScale)) == [2, 3],
         )
 
         await releaseDecode.signal()
@@ -253,7 +253,7 @@ struct ImagePipelineTests {
         let decoderRecorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster
+            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkProvider: provider,
@@ -261,13 +261,13 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "decoder",
                     outcome: .decoded(container),
-                    recorder: decoderRecorder
+                    recorder: decoderRecorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         let first = Task { try await pipeline.image(for: request) }
@@ -294,7 +294,7 @@ struct ImagePipelineTests {
         let recorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster
+            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkProvider: provider,
@@ -302,13 +302,13 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "decoder",
                     outcome: .decoded(container),
-                    recorder: recorder
+                    recorder: recorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         _ = try await pipeline.image(for: request)
@@ -322,12 +322,12 @@ struct ImagePipelineTests {
     func providerError() async throws {
         let pipeline = ImagePipeline(
             networkProvider: FailingPipelineProvider(
-                error: URLError(.timedOut)
-            )
+                error: URLError(.timedOut),
+            ),
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         do {
@@ -349,17 +349,17 @@ struct ImagePipelineTests {
                 RecordingPipelineDecoder(
                     name: "decoder",
                     outcome: .unsupported,
-                    recorder: recorder
+                    recorder: recorder,
                 ),
-            ]
+            ],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
         let encodedData = EncodedImageData(
             data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity()
+            workIdentity: EncodedDataWorkIdentity(),
         )
         let releaseHandoff = PipelineSignal()
         let consumer = Task {
@@ -383,22 +383,22 @@ struct ImagePipelineTests {
         let probe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster
+                animation: .poster,
             ),
             started: decodeStarted,
-            release: releaseDecode
+            release: releaseDecode,
         )
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
-            decoders: [ControlledPipelineDecoder(probe: probe)]
+            decoders: [ControlledPipelineDecoder(probe: probe)],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
         let encodedData = EncodedImageData(
             data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity()
+            workIdentity: EncodedDataWorkIdentity(),
         )
         let cancelled = Task {
             try await pipeline.decode(encodedData, for: request)
@@ -429,14 +429,14 @@ struct ImagePipelineTests {
             identity: ImageNetworkRequestIdentity(
                 ObservedPipelineIdentity(
                     value: 1,
-                    comparisonObserved: networkIdentityCompared
-                )
-            )
+                    comparisonObserved: networkIdentityCompared,
+                ),
+            ),
         )
         let pipeline = ImagePipeline(networkProvider: provider)
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         let cancelled = Task { try await pipeline.image(for: request) }
@@ -468,27 +468,27 @@ struct ImagePipelineTests {
             identity: ImageNetworkRequestIdentity(
                 ObservedPipelineIdentity(
                     value: 1,
-                    comparisonObserved: imageIdentityCompared
-                )
-            )
+                    comparisonObserved: imageIdentityCompared,
+                ),
+            ),
         )
         let decodeStarted = PipelineCountEvent(expectedCount: 1)
         let releaseDecode = PipelineCountEvent(expectedCount: 1)
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster
+                animation: .poster,
             ),
             started: decodeStarted,
-            release: releaseDecode
+            release: releaseDecode,
         )
         let pipeline = ImagePipeline(
             networkProvider: provider,
-            decoders: [ControlledPipelineDecoder(probe: decodeProbe)]
+            decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
 
         let cancelled = Task { try await pipeline.image(for: request) }
@@ -529,18 +529,18 @@ struct ImagePipelineTests {
             identity: ImageNetworkRequestIdentity(
                 ObservedPipelineIdentity(
                     value: 1,
-                    comparisonObserved: networkIdentityCompared
-                )
-            )
+                    comparisonObserved: networkIdentityCompared,
+                ),
+            ),
         )
         let pipeline = ImagePipeline(networkProvider: provider)
         let cancelledRequest = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 2
+            displayScale: 2,
         )
         let remainingRequest = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 3
+            displayScale: 3,
         )
 
         let cancelled = Task {
@@ -577,11 +577,11 @@ struct ImagePipelineTests {
         let provider = ControlledPipelineProvider(data: Data([0x01]))
         let pipeline = ImagePipeline(
             networkProvider: provider,
-            decoders: []
+            decoders: [],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
         let consumer = Task { try await pipeline.image(for: request) }
         defer {
@@ -607,18 +607,18 @@ struct ImagePipelineTests {
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster
+                animation: .poster,
             ),
             started: decodeStarted,
-            release: releaseDecode
+            release: releaseDecode,
         )
         let pipeline = ImagePipeline(
             networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
-            decoders: [ControlledPipelineDecoder(probe: decodeProbe)]
+            decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
-            displayScale: 1
+            displayScale: 1,
         )
         let consumer = Task { try await pipeline.image(for: request) }
         defer {
@@ -680,7 +680,7 @@ private actor ControlledPipelineProvider: ImageNetworkProvider {
 
     init(
         data: Data,
-        identity: ImageNetworkRequestIdentity = .unique()
+        identity: ImageNetworkRequestIdentity = .unique(),
     ) {
         self.data = data
         self.identity = identity
@@ -751,7 +751,7 @@ private struct FakeQOIDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) -> ImageContainer? {
         guard data.starts(with: [0x71, 0x6F, 0x69, 0x66]) else {
             return nil
@@ -767,14 +767,14 @@ private actor PipelineDecoderRecorder {
     func record(
         name: String,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) {
         names.append(name)
         inputs.append(
             PipelineDecodeInput(
                 pixelTarget: pixelTarget,
-                displayScale: displayScale
-            )
+                displayScale: displayScale,
+            ),
         )
     }
 }
@@ -787,12 +787,12 @@ private struct RecordingPipelineDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) async throws -> ImageContainer? {
         await recorder.record(
             name: name,
             pixelTarget: pixelTarget,
-            displayScale: displayScale
+            displayScale: displayScale,
         )
         return switch outcome {
         case .unsupported:
@@ -817,7 +817,7 @@ private actor ControlledPipelineDecoderProbe {
     init(
         container: ImageContainer,
         started: PipelineCountEvent,
-        release: PipelineCountEvent
+        release: PipelineCountEvent,
     ) {
         self.container = container
         self.started = started
@@ -826,13 +826,13 @@ private actor ControlledPipelineDecoderProbe {
 
     func decode(
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) async throws -> ImageContainer {
         invocations.append(
             PipelineDecodeInput(
                 pixelTarget: pixelTarget,
-                displayScale: displayScale
-            )
+                displayScale: displayScale,
+            ),
         )
         await started.signal()
         await release.waitIgnoringCancellation()
@@ -851,11 +851,11 @@ private struct ControlledPipelineDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) async throws -> ImageContainer? {
         try await probe.decode(
             pixelTarget: pixelTarget,
-            displayScale: displayScale
+            displayScale: displayScale,
         )
     }
 }

@@ -85,7 +85,7 @@ final class ImageAnimationPlayer {
         container: ImageContainer,
         prefetchByteLimit: UInt,
         onImageChange: @escaping @MainActor (PlatformImage) -> Void,
-        onRequiresTicksChange: @escaping @MainActor (Bool) -> Void
+        onRequiresTicksChange: @escaping @MainActor (Bool) -> Void,
     ) {
         guard case let .animated(source) = container.animation else {
             return nil
@@ -260,14 +260,14 @@ final class ImageAnimationPlayer {
                 self?.completeDemand(
                     .success(frame),
                     at: index,
-                    token: token
+                    token: token,
                 )
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.completeDemand(
                     .failure(error),
                     at: index,
-                    token: token
+                    token: token,
                 )
             }
         }
@@ -276,7 +276,7 @@ final class ImageAnimationPlayer {
     private func completeDemand(
         _ result: Result<ImageAnimationFrame, Error>,
         at index: Int,
-        token: FrameToken
+        token: FrameToken,
     ) {
         guard token === frameToken,
               demandedIndex == index,
@@ -299,7 +299,7 @@ final class ImageAnimationPlayer {
 
     private func acceptDemandedFrame(
         _ frame: ImageAnimationFrame,
-        at index: Int
+        at index: Int,
     ) {
         guard isActive, isPlayRequested else { return }
 
@@ -360,14 +360,14 @@ final class ImageAnimationPlayer {
                 self?.completePrefetch(
                     .success(frame),
                     at: nextFrameIndex,
-                    token: token
+                    token: token,
                 )
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.completePrefetch(
                     .failure(error),
                     at: nextFrameIndex,
-                    token: token
+                    token: token,
                 )
             }
         }
@@ -385,7 +385,7 @@ final class ImageAnimationPlayer {
     private func completePrefetch(
         _ result: Result<ImageAnimationFrame, Error>,
         at index: Int,
-        token: FrameToken
+        token: FrameToken,
     ) {
         guard token === prefetchToken, prefetchIndex == index else {
             return

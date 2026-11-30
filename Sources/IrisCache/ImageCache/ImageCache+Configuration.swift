@@ -16,7 +16,7 @@ public extension ImageCache {
     /// physical stores or keyspaces.
     convenience init<ResourceKey, KeyProvider, Store>(
         keyProvider: KeyProvider,
-        store: Store
+        store: Store,
     ) where
         ResourceKey: Hashable & Sendable,
         KeyProvider: CacheKeyProviding<URL, ResourceKey>,
@@ -25,8 +25,8 @@ public extension ImageCache {
         self.init(
             endpoint: ConfiguredImageCacheEndpoint(
                 keyProvider: keyProvider,
-                store: store
-            )
+                store: store,
+            ),
         )
     }
 
@@ -37,7 +37,7 @@ public extension ImageCache {
     /// same URL, pixel target, display scale and processor identifiers identify interchangeable
     /// final images.
     convenience init<Store>(
-        store: Store
+        store: Store,
     ) where Store: ImageStoring<ImageCacheKey<String>> {
         self.init(keyProvider: URLCacheKeyProvider(), store: store)
     }
@@ -46,7 +46,7 @@ public extension ImageCache {
 private final class ConfiguredImageCacheEndpoint<
     ResourceKey: Hashable & Sendable,
     KeyProvider: CacheKeyProviding<URL, ResourceKey>,
-    Store: ImageStoring<ImageCacheKey<ResourceKey>>
+    Store: ImageStoring<ImageCacheKey<ResourceKey>>,
 >: ImageCacheEndpoint, Sendable {
     private let keyProvider: KeyProvider
     private let store: Store
@@ -62,14 +62,14 @@ private final class ConfiguredImageCacheEndpoint<
             resourceKey: keyProvider.key(for: request.url),
             pixelTarget: request.pixelTarget,
             displayScale: request.displayScale,
-            processorIdentifiers: request.processorIdentifiers
+            processorIdentifiers: request.processorIdentifiers,
         )
 
         return ImageCacheAccess(
             identity: ImageCacheAccessIdentity(endpoint: scope, key: key),
             value: { [self] in store.value(for: key) },
             insert: { [self] image in store.insert(image, for: key) },
-            removeValue: { [self] in store.removeValue(for: key) }
+            removeValue: { [self] in store.removeValue(for: key) },
         )
     }
 

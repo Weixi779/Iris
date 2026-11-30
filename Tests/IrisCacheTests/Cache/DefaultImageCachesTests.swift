@@ -40,14 +40,14 @@ struct DefaultImageCachesTests {
         let small = try TestImageFactory.platformImage(width: 8, height: 8)
         let bitmap = try TestImageFactory.cgImage(width: 8, height: 8, color: .red)
         let caches = try await DefaultImageCaches(
-            memoryByteLimit: bitmap.bytesPerRow * bitmap.height
+            memoryByteLimit: bitmap.bytesPerRow * bitmap.height,
         )
         let first = try request("first")
         let second = try request("second")
         caches.imageCache.insert(small, for: first)
         caches.imageCache.insert(
             try TestImageFactory.platformImage(width: 128, height: 128),
-            for: second
+            for: second,
         )
 
         #expect(caches.imageCache.value(for: first) === small)
@@ -60,7 +60,7 @@ struct DefaultImageCachesTests {
         let replacement = try TestImageFactory.platformImage(width: 8, height: 8)
         let bitmap = try TestImageFactory.cgImage(width: 8, height: 8, color: .red)
         let caches = try await DefaultImageCaches(
-            memoryByteLimit: bitmap.bytesPerRow * bitmap.height * 2
+            memoryByteLimit: bitmap.bytesPerRow * bitmap.height * 2,
         )
         let a = try request("a")
         let b = try request("b")
@@ -96,15 +96,15 @@ struct DefaultImageCachesTests {
         let failures = InitializationFailures()
         let caches = try await DefaultImageCaches(
             disk: .init(directory: directory),
-            onDiskInitializationFailure: failures.record
+            onDiskInitializationFailure: failures.record,
         )
         let provider = DefaultCachesProvider(
-            data: try TestImageFactory.encodedImage(width: 8, height: 8)
+            data: try TestImageFactory.encodedImage(width: 8, height: 8),
         )
         let pipeline = ImagePipeline(
             networkProvider: provider,
             imageCache: caches.imageCache,
-            dataCache: caches.dataCache
+            dataCache: caches.dataCache,
         )
         let request = try request("fallback")
 
@@ -138,7 +138,7 @@ struct DefaultImageCachesTests {
         let pipeline = ImagePipeline(
             networkProvider: provider,
             imageCache: caches.imageCache,
-            dataCache: disk
+            dataCache: disk,
         )
 
         _ = try await pipeline.image(for: request)
@@ -172,13 +172,13 @@ struct DefaultImageCachesTests {
         try await populateFromNetwork(
             directory: directory,
             request: request,
-            data: TestImageFactory.encodedImage(width: 8, height: 8)
+            data: TestImageFactory.encodedImage(width: 8, height: 8),
         )
 
         let caches = try await DefaultImageCaches(disk: .init(
             directory: directory,
             timeToLive: useTTL ? .zero : nil,
-            timeToIdle: useTTL ? nil : .zero
+            timeToIdle: useTTL ? nil : .zero,
         ))
         let disk = try #require(caches.dataCache)
         #expect(try await disk.value(for: request.url) == nil)
@@ -215,7 +215,7 @@ struct DefaultImageCachesTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await DefaultImageCaches(
                 disk: .init(directory: directory),
-                onDiskInitializationFailure: failures.record
+                onDiskInitializationFailure: failures.record,
             )
         }
 
@@ -236,7 +236,7 @@ struct DefaultImageCachesTests {
                 onDiskInitializationFailure: { error in
                     failures.record(error)
                     withUnsafeCurrentTask { $0?.cancel() }
-                }
+                },
             )
         }
 
@@ -262,7 +262,7 @@ private func populateFromNetwork(directory: URL, request: ImageRequest, data: Da
     let pipeline = ImagePipeline(
         networkProvider: provider,
         imageCache: caches.imageCache,
-        dataCache: caches.dataCache
+        dataCache: caches.dataCache,
     )
     _ = try await pipeline.image(for: request)
     #expect(await provider.requestCount == 1)

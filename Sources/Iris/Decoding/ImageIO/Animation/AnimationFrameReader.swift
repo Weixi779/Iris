@@ -23,7 +23,7 @@ actor AnimationFrameReader: ImageAnimationSession {
         descriptor: ImageDescriptor,
         pixelTarget: PixelSize?,
         displayScale: CGFloat,
-        configuration: ImageDecoderConfiguration
+        configuration: ImageDecoderConfiguration,
     ) {
         self.data = data
         self.descriptor = descriptor
@@ -37,7 +37,7 @@ actor AnimationFrameReader: ImageAnimationSession {
         guard (0 ..< descriptor.frameCount).contains(index) else {
             throw ImageAnimationError.frameIndexOutOfBounds(
                 index: index,
-                frameCount: descriptor.frameCount
+                frameCount: descriptor.frameCount,
             )
         }
 
@@ -47,7 +47,7 @@ actor AnimationFrameReader: ImageAnimationSession {
             at: index,
             descriptor: descriptor,
             pixelTarget: pixelTarget,
-            configuration: configuration
+            configuration: configuration,
         )
         try Task.checkCancellation()
 
@@ -60,8 +60,8 @@ actor AnimationFrameReader: ImageAnimationSession {
         return ImageAnimationFrame(
             image: platformImage(
                 from: detached,
-                scale: displayScale
-            )
+                scale: displayScale,
+            ),
         )
     }
 
@@ -92,14 +92,14 @@ actor AnimationFrameReader: ImageAnimationSession {
                   bitsPerComponent: 8,
                   bytesPerRow: bytesPerRow,
                   space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
               )
         else {
             throw ImageDecodingError.platformImageCreationFailed
         }
         context.draw(
             image,
-            in: CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            in: CGRect(x: 0, y: 0, width: image.width, height: image.height),
         )
         guard let result = context.makeImage() else {
             throw ImageDecodingError.platformImageCreationFailed

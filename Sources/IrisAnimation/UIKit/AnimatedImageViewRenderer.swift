@@ -29,7 +29,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
                     return false
                 }
                 return scene === view.window?.windowScene
-            }
+            },
         )
     }
 
@@ -87,19 +87,19 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
 
     public convenience init(
         playsAnimation: Bool = true,
-        prefetchByteLimit: UInt = 16 * 1024 * 1024
+        prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
         self.init(
             playsAnimation: playsAnimation,
             prefetchByteLimit: prefetchByteLimit,
-            activityContext: .platform
+            activityContext: .platform,
         )
     }
 
     init(
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
-        activityContext: ActivityContext
+        activityContext: ActivityContext,
     ) {
         self.playsAnimation = playsAnimation
         self.prefetchByteLimit = prefetchByteLimit
@@ -136,7 +136,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
             onRequiresTicksChange: { [weak self, token] requiresTicks in
                 guard let self, playerToken === token else { return }
                 updateDisplayLink(requiresTicks: requiresTicks)
-            }
+            },
         ) else {
             return
         }
@@ -164,13 +164,13 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
             self,
             selector: #selector(sceneDidActivate(_:)),
             name: UIScene.didActivateNotification,
-            object: nil
+            object: nil,
         )
         center.addObserver(
             self,
             selector: #selector(sceneWillDeactivate(_:)),
             name: UIScene.willDeactivateNotification,
-            object: nil
+            object: nil,
         )
     }
 
@@ -178,7 +178,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     private func sceneDidActivate(_ notification: Notification) {
         updatePresentationActivity(
             for: notification,
-            isActive: true
+            isActive: true,
         )
     }
 
@@ -186,17 +186,17 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     private func sceneWillDeactivate(_ notification: Notification) {
         updatePresentationActivity(
             for: notification,
-            isActive: false
+            isActive: false,
         )
     }
 
     private func updatePresentationActivity(
         for notification: Notification,
-        isActive: Bool
+        isActive: Bool,
     ) {
         guard activityContext.notificationBelongsToScene(
             notification,
-            activityImageView
+            activityImageView,
         ) else {
             return
         }
@@ -217,7 +217,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         let target = DisplayLinkTarget(renderer: self)
         let displayLink = CADisplayLink(
             target: target,
-            selector: #selector(DisplayLinkTarget.displayLinkDidFire(_:))
+            selector: #selector(DisplayLinkTarget.displayLinkDidFire(_:)),
         )
         displayLink.add(to: .main, forMode: .common)
         displayLinkTarget = target

@@ -20,7 +20,7 @@ struct NetworkImageLoaderTests {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
             provider: ImmediatePresentationProvider(),
-            image: image
+            image: image,
         )
         let request = try presentationRequest()
 
@@ -37,11 +37,11 @@ struct NetworkImageLoaderTests {
         let firstProvider = BlockingPresentationProvider()
         let firstPipeline = pipeline(
             provider: firstProvider,
-            image: firstImage
+            image: firstImage,
         )
         let secondPipeline = pipeline(
             provider: ImmediatePresentationProvider(),
-            image: secondImage
+            image: secondImage,
         )
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
@@ -67,7 +67,7 @@ struct NetworkImageLoaderTests {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
             provider: ImmediatePresentationProvider(),
-            image: image
+            image: image,
         )
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
@@ -75,18 +75,18 @@ struct NetworkImageLoaderTests {
         await loader.load(request, pipeline: pipeline)
         let presentation = try #require(loader.presentation)
         let current = NetworkImageTaskIdentity.resolved(
-            PresentationLoadIdentity(pipeline: pipeline, request: request)
+            PresentationLoadIdentity(pipeline: pipeline, request: request),
         )
         let replacement = NetworkImageTaskIdentity.resolved(
             PresentationLoadIdentity(
                 pipeline: pipeline,
                 request: try ImageRequest(
                     url: #require(
-                        URL(string: "https://example.test/replacement.png")
+                        URL(string: "https://example.test/replacement.png"),
                     ),
-                    displayScale: 2
-                )
-            )
+                    displayScale: 2,
+                ),
+            ),
         )
 
         #expect(current.authorizes(presentation.loadIdentity))
@@ -100,7 +100,7 @@ struct NetworkImageLoaderTests {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
             provider: ImmediatePresentationProvider(),
-            image: image
+            image: image,
         )
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
@@ -169,7 +169,7 @@ struct NetworkImageLoaderTests {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
             provider: ImmediatePresentationProvider(),
-            image: image
+            image: image,
         )
         let loader = NetworkImageLoader()
 
@@ -187,18 +187,18 @@ struct NetworkImageLoaderTests {
 
     private func pipeline(
         provider: some ImageNetworkProvider,
-        image: PlatformImage
+        image: PlatformImage,
     ) -> ImagePipeline {
         ImagePipeline(
             networkProvider: provider,
-            decoders: [PresentationDecoder(image: image)]
+            decoders: [PresentationDecoder(image: image)],
         )
     }
 
     private func presentationRequest() throws -> ImageRequest {
         try ImageRequest(
             url: #require(URL(string: "https://example.test/presentation.png")),
-            displayScale: 2
+            displayScale: 2,
         )
     }
 }
@@ -209,7 +209,7 @@ private struct PresentationDecoder: ImageDecoding {
     func decode(
         _ data: Data,
         pixelTarget: PixelSize?,
-        displayScale: CGFloat
+        displayScale: CGFloat,
     ) -> ImageContainer? {
         ImageContainer(image: image, animation: .poster)
     }

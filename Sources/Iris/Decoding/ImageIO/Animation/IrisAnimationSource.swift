@@ -25,17 +25,17 @@ struct IrisAnimationSource: ImageAnimationSource {
         descriptor: ImageDescriptor,
         pixelTarget: PixelSize?,
         displayScale: CGFloat,
-        configuration: ImageDecoderConfiguration
+        configuration: ImageDecoderConfiguration,
     ) throws {
         frameDurations = try GIFMetadata.frameDurations(
             in: source,
             frameCount: descriptor.frameCount,
-            maximumFrameCount: configuration.maximumAnimationFrameCount
+            maximumFrameCount: configuration.maximumAnimationFrameCount,
         )
         try Task.checkCancellation()
 
         let outputPixelSize = descriptor.orientedPixelSize.aspectFit(
-            within: pixelTarget
+            within: pixelTarget,
         )
         self.data = data
         self.descriptor = descriptor
@@ -57,7 +57,7 @@ struct IrisAnimationSource: ImageAnimationSource {
             descriptor: descriptor,
             pixelTarget: pixelTarget,
             displayScale: displayScale,
-            configuration: configuration
+            configuration: configuration,
         )
     }
 }
@@ -65,12 +65,12 @@ struct IrisAnimationSource: ImageAnimationSource {
 extension PixelSize {
     var estimatedRGBAByteCount: Int? {
         let (pixelCount, pixelCountOverflow) = width.multipliedReportingOverflow(
-            by: height
+            by: height,
         )
         guard !pixelCountOverflow else { return nil }
 
         let (byteCount, byteCountOverflow) = pixelCount.multipliedReportingOverflow(
-            by: 4
+            by: 4,
         )
         guard !byteCountOverflow else { return nil }
         return Int(exactly: byteCount)

@@ -18,7 +18,7 @@ final class DefaultImageDataStore: ImageDataStoring, @unchecked Sendable {
     init(
         configuration: DefaultImageCaches.DiskConfiguration,
         fileSystem: any ImageCacheFileSystem = FoundationImageCacheFileSystem(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
     ) async throws {
         guard configuration.directory.isFileURL, configuration.byteLimit >= 0,
               configuration.timeToLive.map({ $0 >= .zero }) ?? true,
@@ -59,7 +59,7 @@ final class DefaultImageDataStore: ImageDataStoring, @unchecked Sendable {
     }
 
     private func perform<Output: Sendable>(
-        _ operation: @escaping @Sendable (inout State) throws -> Output
+        _ operation: @escaping @Sendable (inout State) throws -> Output,
     ) async throws -> Output {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in

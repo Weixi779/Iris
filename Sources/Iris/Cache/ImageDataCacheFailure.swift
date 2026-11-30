@@ -25,12 +25,12 @@ public struct ImageDataCacheFailure: Sendable {
 
     static func log(_ failure: Self) {
         logger.error(
-            "Image data cache \(failure.operation.rawValue, privacy: .public) failed for \(failure.url.absoluteString): \(String(describing: failure.error))"
+            "Image data cache \(failure.operation.rawValue, privacy: .public) failed for \(failure.url.absoluteString): \(String(describing: failure.error))",
         )
     }
 
     private static let logger = Logger(
         subsystem: "dev.weixi.Iris",
-        category: "ImageDataCache"
+        category: "ImageDataCache",
     )
 }

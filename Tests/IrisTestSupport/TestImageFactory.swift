@@ -31,14 +31,14 @@ package enum TestImageFactory {
         width: Int,
         height: Int,
         type: UTType = .png,
-        orientation: UInt32? = nil
+        orientation: UInt32? = nil,
     ) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data,
             type.identifier as CFString,
             1,
-            nil
+            nil,
         ) else {
             throw Error.destinationCreationFailed
         }
@@ -49,7 +49,7 @@ package enum TestImageFactory {
         CGImageDestinationAddImage(
             destination,
             try cgImage(width: width, height: height, color: .red),
-            properties as CFDictionary
+            properties as CFDictionary,
         )
         guard CGImageDestinationFinalize(destination) else {
             throw Error.destinationFinalizeFailed
@@ -61,14 +61,14 @@ package enum TestImageFactory {
         width: Int = 4,
         height: Int = 2,
         durations: [TimeInterval] = [0.05, 0.2],
-        rawLoopCount: UInt16? = 0
+        rawLoopCount: UInt16? = 0,
     ) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data,
             UTType.gif.identifier as CFString,
             durations.count,
-            nil
+            nil,
         ) else {
             throw Error.destinationCreationFailed
         }
@@ -84,7 +84,7 @@ package enum TestImageFactory {
                     kCGImagePropertyGIFDictionary: [
                         kCGImagePropertyGIFLoopCount: imageIOLoopCount,
                     ],
-                ] as CFDictionary
+                ] as CFDictionary,
             )
         }
 
@@ -97,7 +97,7 @@ package enum TestImageFactory {
                     kCGImagePropertyGIFDictionary: [
                         kCGImagePropertyGIFUnclampedDelayTime: duration,
                     ],
-                ] as CFDictionary
+                ] as CFDictionary,
             )
         }
         guard CGImageDestinationFinalize(destination) else {
@@ -108,26 +108,26 @@ package enum TestImageFactory {
 
     package static func multiPageTIFF(
         width: Int = 4,
-        height: Int = 2
+        height: Int = 2,
     ) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(
             data,
             UTType.tiff.identifier as CFString,
             2,
-            nil
+            nil,
         ) else {
             throw Error.destinationCreationFailed
         }
         CGImageDestinationAddImage(
             destination,
             try cgImage(width: width, height: height, color: .red),
-            nil
+            nil,
         )
         CGImageDestinationAddImage(
             destination,
             try cgImage(width: width, height: height, color: .blue),
-            nil
+            nil,
         )
         guard CGImageDestinationFinalize(destination) else {
             throw Error.destinationFinalizeFailed
@@ -137,7 +137,7 @@ package enum TestImageFactory {
 
     package static func platformImage(
         width: Int = 1,
-        height: Int = 1
+        height: Int = 1,
     ) throws -> PlatformImage {
         let image = try cgImage(width: width, height: height, color: .red)
         #if canImport(UIKit)
@@ -145,7 +145,7 @@ package enum TestImageFactory {
         #elseif canImport(AppKit)
         return PlatformImage(
             cgImage: image,
-            size: CGSize(width: width, height: height)
+            size: CGSize(width: width, height: height),
         )
         #endif
     }
@@ -160,7 +160,7 @@ package enum TestImageFactory {
     }
 
     package static func firstPixel(
-        of image: PlatformImage
+        of image: PlatformImage,
     ) throws -> (red: UInt8, blue: UInt8) {
         let image = try cgImage(of: image)
         var bytes = [UInt8](repeating: 0, count: 4)
@@ -171,7 +171,7 @@ package enum TestImageFactory {
             bitsPerComponent: 8,
             bytesPerRow: 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
         ) else {
             throw Error.pixelReadFailed
         }
@@ -199,7 +199,7 @@ extension TestImageFactory {
     package static func cgImage(
         width: Int,
         height: Int,
-        color: Color
+        color: Color,
     ) throws -> CGImage {
         guard let context = CGContext(
             data: nil,
@@ -208,7 +208,7 @@ extension TestImageFactory {
             bitsPerComponent: 8,
             bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
         ) else {
             throw Error.contextCreationFailed
         }
@@ -231,7 +231,7 @@ extension TestImageFactory {
         guard let image = image.cgImage(
             forProposedRect: &rect,
             context: nil,
-            hints: nil
+            hints: nil,
         ) else {
             throw Error.platformImageHasNoCGImage
         }

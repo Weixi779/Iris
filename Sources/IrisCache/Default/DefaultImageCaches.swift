@@ -32,7 +32,7 @@ public final class DefaultImageCaches: Sendable {
             directory: URL,
             byteLimit: Int = 256 * 1024 * 1024,
             timeToLive: Duration? = nil,
-            timeToIdle: Duration? = nil
+            timeToIdle: Duration? = nil,
         ) {
             self.directory = directory
             self.byteLimit = byteLimit
@@ -63,12 +63,12 @@ public final class DefaultImageCaches: Sendable {
     public init(
         memoryByteLimit: Int = 64 * 1024 * 1024,
         disk: DiskConfiguration? = nil,
-        onDiskInitializationFailure: (@Sendable (any Error) -> Void)? = nil
+        onDiskInitializationFailure: (@Sendable (any Error) -> Void)? = nil,
     ) async throws {
         try Task.checkCancellation()
         precondition(memoryByteLimit >= 0, "Memory byte limit must not be negative")
         imageCache = ImageCache(
-            store: DefaultImageMemoryStore(byteLimit: memoryByteLimit)
+            store: DefaultImageMemoryStore(byteLimit: memoryByteLimit),
         )
 
         var diskStore: DefaultImageDataStore?
@@ -81,7 +81,7 @@ public final class DefaultImageCaches: Sendable {
                     onDiskInitializationFailure(error)
                 } else {
                     Self.logger.error(
-                        "Image data cache initialization failed for \(disk.directory.path): \(String(describing: error))"
+                        "Image data cache initialization failed for \(disk.directory.path): \(String(describing: error))",
                     )
                 }
             }
@@ -114,6 +114,6 @@ public final class DefaultImageCaches: Sendable {
 
     private static let logger = Logger(
         subsystem: "dev.weixi.Iris",
-        category: "ImageDataCache"
+        category: "ImageDataCache",
     )
 }

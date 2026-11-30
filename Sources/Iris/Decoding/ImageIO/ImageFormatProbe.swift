@@ -21,14 +21,14 @@ enum ImageFormatProbe {
         guard let family = family(for: bytes) else { return false }
 
         let supportedTypes = Set(
-            (CGImageSourceCopyTypeIdentifiers() as? [String]) ?? []
+            (CGImageSourceCopyTypeIdentifiers() as? [String]) ?? [],
         )
         return !family.typeIdentifiers.isDisjoint(with: supportedTypes)
     }
 
     static func animationKind(
         typeIdentifier: String,
-        frameCount: Int
+        frameCount: Int,
     ) -> AnimationKind {
         guard frameCount > 1 else {
             return .none

@@ -9,7 +9,7 @@ import CoreGraphics
 
 func platformImage(
     from image: CGImage,
-    scale: CGFloat
+    scale: CGFloat,
 ) -> PlatformImage {
     #if canImport(UIKit)
     return PlatformImage(cgImage: image, scale: scale, orientation: .up)
@@ -18,8 +18,8 @@ func platformImage(
         cgImage: image,
         size: CGSize(
             width: CGFloat(image.width) / scale,
-            height: CGFloat(image.height) / scale
-        )
+            height: CGFloat(image.height) / scale,
+        ),
     )
     #endif
 }

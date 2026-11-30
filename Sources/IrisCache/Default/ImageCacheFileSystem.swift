@@ -65,7 +65,7 @@ struct FoundationImageCacheFileSystem: ImageCacheFileSystem {
             byteCount: bytes,
             allocatedByteCount: values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? bytes,
             writtenAt: values.creationDate,
-            accessedAt: values.contentModificationDate
+            accessedAt: values.contentModificationDate,
         )
     }
 
@@ -87,7 +87,9 @@ struct FoundationImageCacheFileSystem: ImageCacheFileSystem {
         }
         if exists {
             _ = try FileManager.default.replaceItemAt(
-                destination, withItemAt: temporary, options: .usingNewMetadataOnly
+                destination,
+                withItemAt: temporary,
+                options: .usingNewMetadataOnly,
             )
         } else {
             try FileManager.default.moveItem(at: temporary, to: destination)
@@ -109,7 +111,9 @@ enum ImageDiskCacheError: Error {
 
 func isMissingCacheFile(_ error: any Error) -> Bool {
     let error = error as NSError
-    return (error.domain == NSCocoaErrorDomain
-        && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code))
+    return (
+        error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code),
+    )
         || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
 }

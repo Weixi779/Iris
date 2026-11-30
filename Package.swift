@@ -20,51 +20,51 @@ let package = Package(
     products: [
         .library(
             name: "Iris",
-            targets: ["Iris"]
+            targets: ["Iris"],
         ),
         .library(
             name: "IrisCache",
-            targets: ["IrisCache"]
+            targets: ["IrisCache"],
         ),
         .library(
             name: "IrisPresentation",
-            targets: ["IrisPresentation"]
+            targets: ["IrisPresentation"],
         ),
         .library(
             name: "IrisAnimation",
-            targets: ["IrisAnimation"]
+            targets: ["IrisAnimation"],
         ),
     ],
     targets: [
         .target(name: "Iris"),
         .target(
             name: "IrisCache",
-            dependencies: ["Iris"]
+            dependencies: ["Iris"],
         ),
         .target(
             name: "IrisPresentation",
-            dependencies: ["Iris"]
+            dependencies: ["Iris"],
         ),
         .target(
             name: "IrisAnimation",
-            dependencies: ["Iris", "IrisPresentation"]
+            dependencies: ["Iris", "IrisPresentation"],
         ),
         .target(
             name: "IrisTestSupport",
             dependencies: ["Iris"],
-            path: "Tests/IrisTestSupport"
+            path: "Tests/IrisTestSupport",
         ),
         .testTarget(
             name: "IrisTests",
-            dependencies: ["Iris", "IrisTestSupport"]
+            dependencies: ["Iris", "IrisTestSupport"],
         ),
         .testTarget(
             name: "IrisCacheTests",
-            dependencies: ["Iris", "IrisCache", "IrisTestSupport"]
+            dependencies: ["Iris", "IrisCache", "IrisTestSupport"],
         ),
         .testTarget(
             name: "IrisPresentationTests",
-            dependencies: ["Iris", "IrisPresentation", "IrisTestSupport"]
+            dependencies: ["Iris", "IrisPresentation", "IrisTestSupport"],
         ),
         .testTarget(
             name: "IrisAnimationTests",
@@ -73,8 +73,8 @@ let package = Package(
                 "IrisAnimation",
                 "IrisPresentation",
                 "IrisTestSupport",
-            ]
+            ],
         ),
     ],
-    swiftLanguageModes: [.v6]
+    swiftLanguageModes: [.v6],
 )

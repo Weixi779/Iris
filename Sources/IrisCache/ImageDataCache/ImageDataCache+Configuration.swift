@@ -15,7 +15,7 @@ public extension ImageDataCache {
     /// `keyProvider` must add a stable scope namespace or use a distinct store.
     convenience init<Key, KeyProvider, Store>(
         keyProvider: KeyProvider,
-        store: Store
+        store: Store,
     ) where
         Key: Hashable & Sendable,
         KeyProvider: CacheKeyProviding<URL, Key>,
@@ -24,8 +24,8 @@ public extension ImageDataCache {
         self.init(
             endpoint: ConfiguredImageDataCacheEndpoint(
                 keyProvider: keyProvider,
-                store: store
-            )
+                store: store,
+            ),
         )
     }
 
@@ -34,7 +34,7 @@ public extension ImageDataCache {
     /// Use this convenience only when the URL fully identifies the encoded
     /// resource within a dedicated or otherwise compatible provider keyspace.
     convenience init<Store>(
-        store: Store
+        store: Store,
     ) where Store: ImageDataStoring<String> {
         self.init(keyProvider: URLCacheKeyProvider(), store: store)
     }
@@ -43,7 +43,7 @@ public extension ImageDataCache {
 private final class ConfiguredImageDataCacheEndpoint<
     Key: Hashable & Sendable,
     KeyProvider: CacheKeyProviding<URL, Key>,
-    Store: ImageDataStoring<Key>
+    Store: ImageDataStoring<Key>,
 >: ImageDataCacheEndpoint, Sendable {
     private let keyProvider: KeyProvider
     private let store: Store
@@ -61,7 +61,7 @@ private final class ConfiguredImageDataCacheEndpoint<
             identity: ImageDataCacheAccessIdentity(endpoint: scope, key: key),
             value: { [self] in try await store.value(for: key) },
             insert: { [self] data in try await store.insert(data, for: key) },
-            removeValue: { [self] in try await store.removeValue(for: key) }
+            removeValue: { [self] in try await store.removeValue(for: key) },
         )
     }
 

@@ -22,7 +22,7 @@ struct ImageDecoderTests {
         let result = try await ImageDecoder().decode(
             Data("not-an-image".utf8),
             pixelTarget: nil,
-            displayScale: 1
+            displayScale: 1,
         )
 
         #expect(result == nil)
@@ -36,7 +36,7 @@ struct ImageDecoderTests {
             _ = try await ImageDecoder().decode(
                 data,
                 pixelTarget: nil,
-                displayScale: 1
+                displayScale: 1,
             )
             Issue.record("Expected corrupted data")
         } catch let error as ImageDecodingError {
@@ -48,7 +48,7 @@ struct ImageDecoderTests {
     func originalSize() async throws {
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 8, height: 4))
@@ -66,17 +66,17 @@ struct ImageDecoderTests {
             ImageDecoder().decode(
                 data,
                 pixelTarget: nil,
-                displayScale: 2
-            )
+                displayScale: 2,
+            ),
         )
 
         #expect(
             try TestImageFactory.pixelSize(of: container.image)
-                == CGSize(width: 8, height: 4)
+                == CGSize(width: 8, height: 4),
         )
         #expect(
             TestImageFactory.logicalSize(of: container.image)
-                == CGSize(width: 4, height: 2)
+                == CGSize(width: 4, height: 2),
         )
     }
 
@@ -84,7 +84,7 @@ struct ImageDecoderTests {
     func multiPageTIFF() async throws {
         let data = try TestImageFactory.multiPageTIFF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
 
         if case .poster = container.animation {
@@ -96,14 +96,14 @@ struct ImageDecoderTests {
 
     @Test(
         "Unsupported ImageIO animation formats are not treated as posters",
-        arguments: ["public.png", "org.webmproject.webp", "public.heics", "public.avis"]
+        arguments: ["public.png", "org.webmproject.webp", "public.heics", "public.avis"],
     )
     func unsupportedAnimationType(typeIdentifier: String) {
         #expect(
             ImageFormatProbe.animationKind(
                 typeIdentifier: typeIdentifier,
-                frameCount: 2
-            ) == .unsupported
+                frameCount: 2,
+            ) == .unsupported,
         )
     }
 
@@ -114,8 +114,8 @@ struct ImageDecoderTests {
             ImageDecoder().decode(
                 data,
                 pixelTarget: PixelSize(width: 2, height: 2),
-                displayScale: 2
-            )
+                displayScale: 2,
+            ),
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 2, height: 1))
@@ -129,8 +129,8 @@ struct ImageDecoderTests {
             ImageDecoder().decode(
                 data,
                 pixelTarget: PixelSize(width: 200, height: 200),
-                displayScale: 2
-            )
+                displayScale: 2,
+            ),
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 4, height: 2))
@@ -143,10 +143,10 @@ struct ImageDecoderTests {
             width: 4,
             height: 2,
             type: .jpeg,
-            orientation: 6
+            orientation: 6,
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 2, height: 4))
@@ -158,14 +158,14 @@ struct ImageDecoderTests {
             width: 6,
             height: 2,
             type: .jpeg,
-            orientation: 6
+            orientation: 6,
         )
         let container = try await decodedContainer(
             ImageDecoder().decode(
                 data,
                 pixelTarget: PixelSize(width: 2, height: 3),
-                displayScale: 1
-            )
+                displayScale: 1,
+            ),
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 1, height: 3))
@@ -180,21 +180,21 @@ struct ImageDecoderTests {
         _ = try await ImageDecoder(configuration: accepted).decode(
             data,
             pixelTarget: nil,
-            displayScale: 1
+            displayScale: 1,
         )
         do {
             _ = try await ImageDecoder(configuration: rejected).decode(
                 data,
                 pixelTarget: nil,
-                displayScale: 1
+                displayScale: 1,
             )
             Issue.record("Expected pixel admission rejection")
         } catch let error as ImageDecodingError {
             #expect(
                 error == .resourceLimitExceeded(
                     maximumPixelCount: 7,
-                    requestedPixelCount: 8
-                )
+                    requestedPixelCount: 8,
+                ),
             )
         }
     }
@@ -203,24 +203,24 @@ struct ImageDecoderTests {
     func originalSizeScaleAdmission() async throws {
         let data = try TestImageFactory.encodedImage(width: 4, height: 2)
         let configuration = try ImageDecoderConfiguration(
-            maximumOutputPixelCount: 8
+            maximumOutputPixelCount: 8,
         )
 
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
                 pixelTarget: nil,
-                displayScale: 3
-            )
+                displayScale: 3,
+            ),
         )
 
         #expect(
             try TestImageFactory.pixelSize(of: container.image)
-                == CGSize(width: 4, height: 2)
+                == CGSize(width: 4, height: 2),
         )
         #expect(
             TestImageFactory.logicalSize(of: container.image)
-                == CGSize(width: 4.0 / 3.0, height: 2.0 / 3.0)
+                == CGSize(width: 4.0 / 3.0, height: 2.0 / 3.0),
         )
     }
 
@@ -232,7 +232,7 @@ struct ImageDecoderTests {
             _ = try await ImageDecoder().decode(
                 data,
                 pixelTarget: nil,
-                displayScale: .nan
+                displayScale: .nan,
             )
         }
     }
@@ -241,14 +241,14 @@ struct ImageDecoderTests {
     func sizeAdmission() async throws {
         let data = try TestImageFactory.encodedImage(width: 16, height: 8)
         let configuration = try ImageDecoderConfiguration(
-            maximumOutputPixelCount: 8
+            maximumOutputPixelCount: 8,
         )
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
                 pixelTarget: PixelSize(width: 4, height: 2),
-                displayScale: 1
-            )
+                displayScale: 1,
+            ),
         )
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 4, height: 2))
     }
@@ -259,7 +259,7 @@ struct ImageDecoderTests {
         // to throws(any Error) becomes a compile-time failure.
         let configuration = try ImageDecoderConfiguration(
             maximumOutputPixelCount: 128,
-            maximumAnimationFrameCount: 16
+            maximumAnimationFrameCount: 16,
         )
 
         #expect(configuration.maximumOutputPixelCount == 128)
@@ -269,7 +269,7 @@ struct ImageDecoderTests {
     @Test("A zero pixel policy reports the public configuration error")
     func invalidConfiguration() {
         #expect(
-            throws: ImageDecoderConfigurationError.invalidMaximumOutputPixelCount
+            throws: ImageDecoderConfigurationError.invalidMaximumOutputPixelCount,
         ) {
             _ = try ImageDecoderConfiguration(maximumOutputPixelCount: 0)
         }
@@ -277,14 +277,14 @@ struct ImageDecoderTests {
 
     @Test(
         "A non-positive animation frame policy reports the public configuration error",
-        arguments: [0, -1]
+        arguments: [0, -1],
     )
     func invalidAnimationFrameConfiguration(_ maximumFrameCount: Int) {
         #expect(
-            throws: ImageDecoderConfigurationError.invalidMaximumAnimationFrameCount
+            throws: ImageDecoderConfigurationError.invalidMaximumAnimationFrameCount,
         ) {
             _ = try ImageDecoderConfiguration(
-                maximumAnimationFrameCount: maximumFrameCount
+                maximumAnimationFrameCount: maximumFrameCount,
             )
         }
     }
@@ -293,7 +293,7 @@ struct ImageDecoderTests {
     func defaultAnimationFrameConfiguration() {
         #expect(
             ImageDecoderConfiguration.default.maximumAnimationFrameCount
-                == 4_096
+                == 4_096,
         )
     }
 
@@ -304,7 +304,7 @@ struct ImageDecoderTests {
             PixelSize(validWidth: 4, height: 2),
             maximumDimension: 10,
             pixelTarget: pixelTarget,
-            configuration: .default
+            configuration: .default,
         )
     }
 
@@ -313,7 +313,7 @@ struct ImageDecoderTests {
         arguments: [
             PixelSize(validWidth: 11, height: 5),
             PixelSize(validWidth: 5, height: 11),
-        ]
+        ],
     )
     func scalarMaximum(actual: PixelSize) throws {
         #expect(throws: ImageDecodingError.unexpectedOutputDimensions) {
@@ -321,7 +321,7 @@ struct ImageDecoderTests {
                 actual,
                 maximumDimension: 10,
                 pixelTarget: nil,
-                configuration: .default
+                configuration: .default,
             )
         }
     }
@@ -334,7 +334,7 @@ struct ImageDecoderTests {
                 PixelSize(validWidth: 5, height: 5),
                 maximumDimension: 10,
                 pixelTarget: pixelTarget,
-                configuration: .default
+                configuration: .default,
             )
         }
     }
@@ -346,17 +346,17 @@ struct GIFAnimationDecodingTests {
     func animatedContainer() async throws {
         let data = try TestImageFactory.animatedGIF(
             durations: [0.05, 0.2],
-            rawLoopCount: 0
+            rawLoopCount: 0,
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
 
         #expect(source.frameCount == 2)
         #expect(
             source.frameDurations
-                == [.milliseconds(50), .milliseconds(200)]
+                == [.milliseconds(50), .milliseconds(200)],
         )
         #expect(source.estimatedDecodedByteCount(at: 0) == 32)
         #expect(source.estimatedDecodedByteCount(at: 1) == 32)
@@ -378,8 +378,8 @@ struct GIFAnimationDecodingTests {
             ImageDecoder().decode(
                 data,
                 pixelTarget: nil,
-                displayScale: 3
-            )
+                displayScale: 3,
+            ),
         )
         let frame = try await animatedSource(container.animation)
             .makeSession()
@@ -387,19 +387,19 @@ struct GIFAnimationDecodingTests {
 
         #expect(
             try TestImageFactory.pixelSize(of: container.image)
-                == CGSize(width: 6, height: 3)
+                == CGSize(width: 6, height: 3),
         )
         #expect(
             TestImageFactory.logicalSize(of: container.image)
-                == CGSize(width: 2, height: 1)
+                == CGSize(width: 2, height: 1),
         )
         #expect(
             try TestImageFactory.pixelSize(of: frame.image)
-                == CGSize(width: 6, height: 3)
+                == CGSize(width: 6, height: 3),
         )
         #expect(
             TestImageFactory.logicalSize(of: frame.image)
-                == CGSize(width: 2, height: 1)
+                == CGSize(width: 2, height: 1),
         )
     }
 
@@ -410,15 +410,15 @@ struct GIFAnimationDecodingTests {
             (.some(0), .infinite),
             (.some(1), .finite(additionalRepeatCount: 1)),
             (.some(2), .finite(additionalRepeatCount: 2)),
-        ]
+        ],
     )
     func repetition(
         rawLoopCount: UInt16?,
-        expected: ImageAnimationRepetition
+        expected: ImageAnimationRepetition,
     ) async throws {
         let data = try TestImageFactory.animatedGIF(rawLoopCount: rawLoopCount)
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
 
@@ -429,7 +429,7 @@ struct GIFAnimationDecodingTests {
     func independentSessions() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
         let firstSession = source.makeSession()
@@ -448,10 +448,10 @@ struct GIFAnimationDecodingTests {
     @Test("A session can decode a frame again after its cache entry is removed")
     func repeatedFrame() async throws {
         let data = try TestImageFactory.animatedGIF(
-            durations: [0.05, 0.2]
+            durations: [0.05, 0.2],
         )
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let session = try animatedSource(container.animation).makeSession()
 
@@ -469,7 +469,7 @@ struct GIFAnimationDecodingTests {
     func overlappingFramesOnOneSession() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
         let session = source.makeSession()
@@ -488,7 +488,7 @@ struct GIFAnimationDecodingTests {
     func detachedFrameLifetime() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
         var session: (any ImageAnimationSession)? = source.makeSession()
@@ -503,14 +503,14 @@ struct GIFAnimationDecodingTests {
     func pixelTargetAndAdmission() async throws {
         let data = try TestImageFactory.animatedGIF(width: 8, height: 4)
         let configuration = try ImageDecoderConfiguration(
-            maximumOutputPixelCount: 8
+            maximumOutputPixelCount: 8,
         )
         let container = try await decodedContainer(
             ImageDecoder(configuration: configuration).decode(
                 data,
                 pixelTarget: PixelSize(width: 4, height: 4),
-                displayScale: 2
-            )
+                displayScale: 2,
+            ),
         )
         let source = try animatedSource(container.animation)
         let frame = try await source.makeSession().frame(at: 1)
@@ -526,34 +526,34 @@ struct GIFAnimationDecodingTests {
     @Test("GIF frame count accepts the configured boundary and rejects above it")
     func frameCountAdmission() async throws {
         let acceptedConfiguration = try ImageDecoderConfiguration(
-            maximumAnimationFrameCount: 2
+            maximumAnimationFrameCount: 2,
         )
         let rejectedConfiguration = try ImageDecoderConfiguration(
             maximumOutputPixelCount: 1,
-            maximumAnimationFrameCount: 2
+            maximumAnimationFrameCount: 2,
         )
         let accepted = try TestImageFactory.animatedGIF(
-            durations: [0.05, 0.1]
+            durations: [0.05, 0.1],
         )
         let rejected = try TestImageFactory.animatedGIF(
-            durations: [0.05, 0.1, 0.15]
+            durations: [0.05, 0.1, 0.15],
         )
 
         _ = try await ImageDecoder(configuration: acceptedConfiguration).decode(
             accepted,
             pixelTarget: nil,
-            displayScale: 1
+            displayScale: 1,
         )
         await #expect(
             throws: ImageDecodingError.animationFrameLimitExceeded(
                 maximumFrameCount: 2,
-                requestedFrameCount: 3
-            )
+                requestedFrameCount: 3,
+            ),
         ) {
             _ = try await ImageDecoder(configuration: rejectedConfiguration).decode(
                 rejected,
                 pixelTarget: nil,
-                displayScale: 1
+                displayScale: 1,
             )
         }
     }
@@ -574,22 +574,22 @@ struct GIFAnimationDecodingTests {
         bytes[8] = 100
         bytes[9] = 0
         let configuration = try ImageDecoderConfiguration(
-            maximumOutputPixelCount: 9_999
+            maximumOutputPixelCount: 9_999,
         )
 
         do {
             _ = try await ImageDecoder(configuration: configuration).decode(
                 Data(bytes),
                 pixelTarget: nil,
-                displayScale: 1
+                displayScale: 1,
             )
             Issue.record("Expected logical canvas admission rejection")
         } catch let error as ImageDecodingError {
             #expect(
                 error == .resourceLimitExceeded(
                     maximumPixelCount: 9_999,
-                    requestedPixelCount: 10_000
-                )
+                    requestedPixelCount: 10_000,
+                ),
             )
         }
     }
@@ -598,7 +598,7 @@ struct GIFAnimationDecodingTests {
     func invalidIndex() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
-            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
         let source = try animatedSource(container.animation)
 
@@ -612,7 +612,7 @@ struct GIFAnimationDecodingTests {
 }
 
 private func decodedContainer(
-    _ result: ImageContainer?
+    _ result: ImageContainer?,
 ) throws -> ImageContainer {
     guard let result else {
         throw ImageDecodingError.unsupportedFormat
@@ -621,7 +621,7 @@ private func decodedContainer(
 }
 
 private func animatedSource(
-    _ animation: ImageAnimation
+    _ animation: ImageAnimation,
 ) throws -> AnyImageAnimationSource {
     switch animation {
     case .poster:

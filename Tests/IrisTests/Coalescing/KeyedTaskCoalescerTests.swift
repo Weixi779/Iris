@@ -17,7 +17,7 @@ struct KeyedTaskCoalescerTests {
         let registrations = AsyncStream<Void>.makeStream()
         var registered = registrations.stream.makeAsyncIterator()
         let coalescer = KeyedTaskCoalescer<String, Int>(
-            onWaiterRegistered: { registrations.continuation.yield(()) }
+            onWaiterRegistered: { registrations.continuation.yield(()) },
         )
         let release = CoalescerTestGate()
         let operationCount = CoalescerTestCounter()
@@ -82,7 +82,7 @@ struct KeyedTaskCoalescerTests {
         let registrations = AsyncStream<Void>.makeStream()
         var registered = registrations.stream.makeAsyncIterator()
         let coalescer = KeyedTaskCoalescer<String, Int>(
-            onWaiterRegistered: { registrations.continuation.yield(()) }
+            onWaiterRegistered: { registrations.continuation.yield(()) },
         )
         let release = CoalescerTestGate()
         let first = Task {
@@ -164,7 +164,7 @@ struct KeyedTaskCoalescerTests {
                 await registered.open()
                 await beginWaiting.wait()
             },
-            onExecutionFinished: { await finished.open() }
+            onExecutionFinished: { await finished.open() },
         )
         let caller = Task {
             try await coalescer.run(key: "image") {
@@ -233,7 +233,7 @@ struct KeyedTaskCoalescerTests {
         let oldFinished = CoalescerTestGate()
         let coalescer = KeyedTaskCoalescer<String, Int>(
             onWaiterRegistered: { registrations.continuation.yield(()) },
-            onExecutionFinished: { await oldFinished.open() }
+            onExecutionFinished: { await oldFinished.open() },
         )
         let oldStarted = CoalescerTestGate()
         let oldRelease = CoalescerTestUncancellableGate()
@@ -290,7 +290,7 @@ struct KeyedTaskCoalescerTests {
         let registrations = AsyncStream<Void>.makeStream()
         var registered = registrations.stream.makeAsyncIterator()
         let coalescer = KeyedTaskCoalescer<String, TaskPriority>(
-            onWaiterRegistered: { registrations.continuation.yield(()) }
+            onWaiterRegistered: { registrations.continuation.yield(()) },
         )
         let release = CoalescerTestGate()
         let first = Task {
@@ -317,7 +317,7 @@ struct KeyedTaskCoalescerTests {
         let registrations = AsyncStream<Void>.makeStream()
         var registered = registrations.stream.makeAsyncIterator()
         let coalescer = KeyedTaskCoalescer<String, Int>(
-            onWaiterRegistered: { registrations.continuation.yield(()) }
+            onWaiterRegistered: { registrations.continuation.yield(()) },
         )
         let probe = CoalescerSynchronousProbe()
         defer { probe.releaseAndUnblockObservers() }

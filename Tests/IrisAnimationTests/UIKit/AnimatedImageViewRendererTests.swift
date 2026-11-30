@@ -23,14 +23,14 @@ struct AnimatedImageViewRendererTests {
             notificationBelongsToScene: { notification, view in
                 notification.object as AnyObject? === sceneToken
                     && view.window != nil
-            }
+            },
         )
         let window = UIWindow(
-            frame: CGRect(x: 0, y: 0, width: 1, height: 1)
+            frame: CGRect(x: 0, y: 0, width: 1, height: 1),
         )
         let rootViewController = UIViewController()
         let renderer = AnimatedImageViewRenderer(
-            activityContext: activityContext
+            activityContext: activityContext,
         )
         window.rootViewController = rootViewController
         window.isHidden = false
@@ -46,19 +46,19 @@ struct AnimatedImageViewRendererTests {
 
         NotificationCenter.default.post(
             name: UIScene.willDeactivateNotification,
-            object: NSObject()
+            object: NSObject(),
         )
         #expect(renderer.isActive)
 
         NotificationCenter.default.post(
             name: UIScene.willDeactivateNotification,
-            object: sceneToken
+            object: sceneToken,
         )
         #expect(!renderer.isActive)
 
         NotificationCenter.default.post(
             name: UIScene.didActivateNotification,
-            object: sceneToken
+            object: sceneToken,
         )
         #expect(renderer.isActive)
 
@@ -67,7 +67,7 @@ struct AnimatedImageViewRendererTests {
 
         NotificationCenter.default.post(
             name: UIScene.didActivateNotification,
-            object: sceneToken
+            object: sceneToken,
         )
         #expect(!renderer.isActive)
     }
@@ -78,7 +78,7 @@ struct AnimatedImageViewRendererTests {
         let renderer = AnimatedImageViewRenderer()
 
         renderer.display(
-            ImageContainer(image: poster, animation: .poster)
+            ImageContainer(image: poster, animation: .poster),
         )
 
         #expect(renderer.imageView.image === poster)
@@ -94,12 +94,12 @@ struct AnimatedImageViewRendererTests {
             frames: [
                 ImageAnimationFrame(image: frame0),
                 ImageAnimationFrame(image: frame1),
-            ]
+            ],
         )
         let renderer = AnimatedImageViewRenderer()
         let container = try animatedContainer(
             poster: poster,
-            session: session
+            session: session,
         )
 
         renderer.display(container)
@@ -131,7 +131,7 @@ struct AnimatedImageViewRendererTests {
             frames: [
                 ImageAnimationFrame(image: frame0),
                 ImageAnimationFrame(image: frame0),
-            ]
+            ],
         )
         let renderer = AnimatedImageViewRenderer(playsAnimation: false)
         renderer.setActive(true)
@@ -139,8 +139,8 @@ struct AnimatedImageViewRendererTests {
         renderer.display(
             try animatedContainer(
                 poster: poster,
-                session: session
-            )
+                session: session,
+            ),
         )
         for _ in 0..<10 {
             await Task.yield()
@@ -160,21 +160,21 @@ struct AnimatedImageViewRendererTests {
             frames: [
                 ImageAnimationFrame(image: lateFrame),
                 ImageAnimationFrame(image: lateFrame),
-            ]
+            ],
         )
         let renderer = AnimatedImageViewRenderer()
 
         renderer.display(
             try animatedContainer(
                 poster: oldPoster,
-                session: session
-            )
+                session: session,
+            ),
         )
         renderer.setActive(true)
         await session.waitUntilRequestStarted()
 
         renderer.display(
-            ImageContainer(image: replacement, animation: .poster)
+            ImageContainer(image: replacement, animation: .poster),
         )
         await session.releaseRequests()
         await session.waitUntilRequestCompleted()
@@ -192,7 +192,7 @@ struct AnimatedImageViewRendererTests {
             frames: [
                 ImageAnimationFrame(image: frame0),
                 ImageAnimationFrame(image: frame0),
-            ]
+            ],
         )
         await session.releaseRequests()
 
@@ -202,8 +202,8 @@ struct AnimatedImageViewRendererTests {
         renderer?.display(
             try animatedContainer(
                 poster: poster,
-                session: session
-            )
+                session: session,
+            ),
         )
         renderer?.setActive(true)
         await session.waitUntilRequestStarted()
@@ -219,19 +219,19 @@ struct AnimatedImageViewRendererTests {
 
     private func animatedContainer(
         poster: PlatformImage,
-        session: ControlledAnimationSession
+        session: ControlledAnimationSession,
     ) throws -> ImageContainer {
         let source = try AnyImageAnimationSource(
-            RendererAnimationSource(session: session)
+            RendererAnimationSource(session: session),
         )
         return ImageContainer(
             image: poster,
-            animation: .animated(source)
+            animation: .animated(source),
         )
     }
 
     private func yieldUntil(
-        _ condition: @MainActor () -> Bool
+        _ condition: @MainActor () -> Bool,
     ) async {
         for _ in 0..<100 where !condition() {
             await Task.yield()

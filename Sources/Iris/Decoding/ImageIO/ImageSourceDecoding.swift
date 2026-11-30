@@ -14,13 +14,13 @@ extension CGImageSource {
         at index: Int,
         descriptor: ImageDescriptor,
         pixelTarget: PixelSize?,
-        configuration: ImageDecoderConfiguration
+        configuration: ImageDecoderConfiguration,
     ) throws -> CGImage {
         let orientedPixelSize = descriptor.orientedPixelSize
         let outputPixelSize = orientedPixelSize.aspectFit(within: pixelTarget)
         try admitDecodedImageSize(
             outputPixelSize,
-            configuration: configuration
+            configuration: configuration,
         )
 
         let needsOrientationTransform = descriptor.orientation != 1
@@ -40,7 +40,7 @@ extension CGImageSource {
             guard let decoded = CGImageSourceCreateThumbnailAtIndex(
                 self,
                 index,
-                options as CFDictionary
+                options as CFDictionary,
             ) else {
                 throw ImageDecodingError.corruptedData
             }
@@ -49,7 +49,7 @@ extension CGImageSource {
             guard let decoded = CGImageSourceCreateImageAtIndex(
                 self,
                 index,
-                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary,
             ) else {
                 throw ImageDecodingError.corruptedData
             }
@@ -59,11 +59,11 @@ extension CGImageSource {
         try validateDecodedImageSize(
             PixelSize(
                 validWidth: UInt64(image.width),
-                height: UInt64(image.height)
+                height: UInt64(image.height),
             ),
             maximumDimension: outputPixelSize.maximumDimension,
             pixelTarget: pixelTarget,
-            configuration: configuration
+            configuration: configuration,
         )
         return image
     }
@@ -73,11 +73,11 @@ func validateDecodedImageSize(
     _ actual: PixelSize,
     maximumDimension: UInt64,
     pixelTarget: PixelSize?,
-    configuration: ImageDecoderConfiguration
+    configuration: ImageDecoderConfiguration,
 ) throws {
     try admitDecodedImageSize(
         actual,
-        configuration: configuration
+        configuration: configuration,
     )
     guard actual.width <= maximumDimension,
           actual.height <= maximumDimension
@@ -96,13 +96,13 @@ func validateDecodedImageSize(
 
 private func admitDecodedImageSize(
     _ size: PixelSize,
-    configuration: ImageDecoderConfiguration
+    configuration: ImageDecoderConfiguration,
 ) throws {
     let pixelCount = try size.pixelCount()
     guard pixelCount <= configuration.maximumOutputPixelCount else {
         throw ImageDecodingError.resourceLimitExceeded(
             maximumPixelCount: configuration.maximumOutputPixelCount,
-            requestedPixelCount: pixelCount
+            requestedPixelCount: pixelCount,
         )
     }
 }

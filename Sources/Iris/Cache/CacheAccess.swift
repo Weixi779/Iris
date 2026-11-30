@@ -31,7 +31,7 @@ private struct CacheAccessIdentity: Hashable, Sendable {
 
     init<Key: Hashable & Sendable>(
         endpoint: CacheEndpointScope,
-        key: Key
+        key: Key,
     ) {
         self.endpoint = endpoint
         self.key = ConcreteCacheAccessKeyBox(key)
@@ -75,7 +75,7 @@ package struct ImageCacheAccessIdentity: Hashable, Sendable {
 
     package init<Key: Hashable & Sendable>(
         endpoint: CacheEndpointScope,
-        key: Key
+        key: Key,
     ) {
         value = CacheAccessIdentity(endpoint: endpoint, key: key)
     }
@@ -86,7 +86,7 @@ package struct ImageDataCacheAccessIdentity: Hashable, Sendable {
 
     package init<Key: Hashable & Sendable>(
         endpoint: CacheEndpointScope,
-        key: Key
+        key: Key,
     ) {
         value = CacheAccessIdentity(endpoint: endpoint, key: key)
     }
@@ -103,7 +103,7 @@ package struct ImageCacheAccess: Sendable {
         identity: ImageCacheAccessIdentity,
         value: @escaping @Sendable () -> PlatformImage?,
         insert: @escaping @Sendable (PlatformImage) -> Void,
-        removeValue: @escaping @Sendable () -> Void
+        removeValue: @escaping @Sendable () -> Void,
     ) {
         self.identity = identity
         valueOperation = value
@@ -141,7 +141,7 @@ package struct ImageDataCacheAccess: Sendable {
         identity: ImageDataCacheAccessIdentity,
         value: @escaping @Sendable () async throws -> Data?,
         insert: @escaping @Sendable (Data) async throws -> Void,
-        removeValue: @escaping @Sendable () async throws -> Void
+        removeValue: @escaping @Sendable () async throws -> Void,
     ) {
         self.identity = identity
         valueOperation = value

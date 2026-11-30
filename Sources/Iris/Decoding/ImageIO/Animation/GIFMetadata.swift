@@ -14,7 +14,7 @@ enum GIFMetadata {
 
     static func frameDuration(
         at index: Int,
-        in source: CGImageSource
+        in source: CGImageSource,
     ) -> Duration {
         guard let seconds = source.gifDelayTime(at: index),
               seconds.isFinite,
@@ -24,18 +24,18 @@ enum GIFMetadata {
         }
 
         return .milliseconds(
-            max(1, Int64((seconds * 1_000).rounded()))
+            max(1, Int64((seconds * 1_000).rounded())),
         )
     }
 
     static func frameDurations(
         in source: CGImageSource,
         frameCount: Int,
-        maximumFrameCount: Int
+        maximumFrameCount: Int,
     ) throws -> [Duration] {
         try frameDurations(
             frameCount: frameCount,
-            maximumFrameCount: maximumFrameCount
+            maximumFrameCount: maximumFrameCount,
         ) { index in
             frameDuration(at: index, in: source)
         }
@@ -44,12 +44,12 @@ enum GIFMetadata {
     static func frameDurations(
         frameCount: Int,
         maximumFrameCount: Int,
-        durationAtIndex: (Int) -> Duration
+        durationAtIndex: (Int) -> Duration,
     ) throws -> [Duration] {
         guard frameCount <= maximumFrameCount else {
             throw ImageDecodingError.animationFrameLimitExceeded(
                 maximumFrameCount: maximumFrameCount,
-                requestedFrameCount: frameCount
+                requestedFrameCount: frameCount,
             )
         }
 
@@ -138,12 +138,12 @@ private struct GIFLoopExtensionParser {
     }
 
     private func applicationLoopCount(
-        startingAt start: GIFByteCursor
+        startingAt start: GIFByteCursor,
     ) -> UInt16? {
         var application = start
         guard application.readByte() == 11,
               application.consume(Self.netscapeIdentifier)
-                || application.consume(Self.animationIdentifier),
+              || application.consume(Self.animationIdentifier),
               application.readByte() == 3,
               application.readByte() == 1,
               let loopCount = application.readLittleEndianUInt16(),
@@ -193,7 +193,7 @@ private struct GIFByteCursor {
             return false
         }
         for (index, byte) in expected.enumerated()
-        where bytes[offset + index] != byte {
+            where bytes[offset + index] != byte {
             return false
         }
         offset += expected.count
@@ -232,12 +232,12 @@ private extension CGImageSource {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(
             self,
             index,
-            nil
+            nil,
         ) as? [CFString: Any],
             let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any],
             let delay = (
                 gif[kCGImagePropertyGIFUnclampedDelayTime]
-                    ?? gif[kCGImagePropertyGIFDelayTime]
+                    ?? gif[kCGImagePropertyGIFDelayTime],
             ) as? NSNumber
         else {
             return nil

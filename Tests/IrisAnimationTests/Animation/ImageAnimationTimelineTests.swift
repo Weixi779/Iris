@@ -15,28 +15,28 @@ struct ImageAnimationTimelineTests {
     func finiteBoundaries() throws {
         let timeline = try timeline(
             durations: [.milliseconds(100), .milliseconds(200)],
-            repetition: .finite(additionalRepeatCount: 0)
+            repetition: .finite(additionalRepeatCount: 0),
         )
 
         #expect(
             timeline.position(at: .zero)
-                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false)
+                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false),
         )
         #expect(
             timeline.position(at: .milliseconds(99))
-                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false)
+                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false),
         )
         #expect(
             timeline.position(at: .milliseconds(100))
-                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false)
+                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false),
         )
         #expect(
             timeline.position(at: .milliseconds(299))
-                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false)
+                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false),
         )
         #expect(
             timeline.position(at: .milliseconds(300))
-                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: true)
+                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: true),
         )
     }
 
@@ -44,16 +44,16 @@ struct ImageAnimationTimelineTests {
     func infiniteWrap() throws {
         let timeline = try timeline(
             durations: [.milliseconds(100), .milliseconds(200)],
-            repetition: .infinite
+            repetition: .infinite,
         )
 
         #expect(
             timeline.position(at: .milliseconds(300))
-                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false)
+                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false),
         )
         #expect(
             timeline.position(at: .milliseconds(450))
-                == .init(frameIndex: 1, nextFrameIndex: 0, isCompleted: false)
+                == .init(frameIndex: 1, nextFrameIndex: 0, isCompleted: false),
         )
     }
 
@@ -61,7 +61,7 @@ struct ImageAnimationTimelineTests {
     func finiteNextFrame() throws {
         let timeline = try timeline(
             durations: [.milliseconds(100), .milliseconds(200)],
-            repetition: .finite(additionalRepeatCount: 1)
+            repetition: .finite(additionalRepeatCount: 1),
         )
 
         #expect(timeline.position(at: .milliseconds(299)).nextFrameIndex == 0)
@@ -73,7 +73,7 @@ struct ImageAnimationTimelineTests {
     func maximumRepeatCount() throws {
         let timeline = try timeline(
             durations: [.seconds(1), .seconds(1)],
-            repetition: .finite(additionalRepeatCount: .max)
+            repetition: .finite(additionalRepeatCount: .max),
         )
 
         #expect(!timeline.position(at: .seconds(Int64.max)).isCompleted)
@@ -83,11 +83,11 @@ struct ImageAnimationTimelineTests {
     func maximumRepeatCountEndpoint() throws {
         let oneAttosecond = Duration(
             secondsComponent: 0,
-            attosecondsComponent: 1
+            attosecondsComponent: 1,
         )
         let timeline = try timeline(
             durations: [oneAttosecond, oneAttosecond],
-            repetition: .finite(additionalRepeatCount: .max)
+            repetition: .finite(additionalRepeatCount: .max),
         )
         var endpoint = oneAttosecond + oneAttosecond
         for _ in 0..<UInt.bitWidth {
@@ -98,27 +98,27 @@ struct ImageAnimationTimelineTests {
 
         #expect(
             timeline.position(at: finalCycleStart)
-                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false)
+                == .init(frameIndex: 0, nextFrameIndex: 1, isCompleted: false),
         )
         #expect(
             timeline.position(at: justBeforeEndpoint)
-                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false)
+                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: false),
         )
         #expect(
             timeline.position(at: endpoint)
-                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: true)
+                == .init(frameIndex: 1, nextFrameIndex: nil, isCompleted: true),
         )
     }
 
     private func timeline(
         durations: [Duration],
-        repetition: ImageAnimationRepetition
+        repetition: ImageAnimationRepetition,
     ) throws -> ImageAnimationTimeline {
         let source = try AnyImageAnimationSource(
             TimelineSource(
                 frameDurations: durations,
-                repetition: repetition
-            )
+                repetition: repetition,
+            ),
         )
         return ImageAnimationTimeline(source: source)
     }
