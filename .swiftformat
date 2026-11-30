@@ -1,0 +1,20 @@
+# 与 Package.swift 中的 Swift 工具版本和语言模式保持一致。
+--min-version 0.61.0
+--swift-version 6.2
+--language-mode 6
+--rules consecutiveBlankLines,indent,linebreakAtEndOfFile,linebreaks,spaceAroundOperators,trailingCommas,trailingSpace,wrapArguments
+
+--indent 4
+--linebreaks lf
+--ifdef preserve
+--ranges preserve
+
+--wrap-arguments before-first
+--wrap-parameters before-first
+--allow-partial-wrapping false
+--closing-paren balanced
+--call-site-paren balanced
+--wrap-collections disabled
+--trailing-commas always
+
+--exclude **/.build,**/.swiftpm,**/DerivedData,.codegraph
