@@ -87,13 +87,13 @@ flowchart LR
         Orchestration["Cache-first orchestration"]
         CachedCoalescer["Cached Image Load Coalescer"]
         NetworkLoadCoalescer["Network-capable Image Load Coalescer"]
-        NetworkCoalescer["Network Coalescer"]
-        DecodeCoalescer["Decode Coalescer"]
+        NetworkResources["NetworkImageResources"]
+        Decoder["Ordered decoders"]
         Orchestration --> CachedCoalescer
         Orchestration --> NetworkLoadCoalescer
-        NetworkLoadCoalescer --> NetworkCoalescer
-        CachedCoalescer --> DecodeCoalescer
-        NetworkLoadCoalescer --> DecodeCoalescer
+        NetworkLoadCoalescer --> NetworkResources
+        CachedCoalescer --> Decoder
+        NetworkResources --> Decoder
     end
 
     subgraph ImageEndpoint["ImageCache endpoint"]
@@ -136,7 +136,7 @@ ImageCacheKey<ResourceKey>
 - Image Cache Key 只在所属 final-result compatibility domain 内有意义；它不单独证明两个 Pipeline 的 Decoder、Processor 或 Client / 账号 / 资源 scope 兼容。
 - Data Cache Key 只在所属 encoded-resource compatibility domain 内有意义；它不会自动包含 Client 的账号、认证或 Header scope。
 
-Pipeline 使用五个独立 Work Identity：
+各阶段按以下身份查找进行中的工作。
 
 ```text
 Cached Image Load
@@ -159,14 +159,14 @@ Network-capable Image Load
 Network
 └── NetworkRequest.Identity
 
-Decode
-└── EncodedDataWorkIdentity + pixelTarget + displayScale
+Network resource → Decode
+└── pixelTarget + displayScale
 
 Process
-└── DecodeWorkIdentity + ordered Processor identifiers
+└── EncodedDataWorkIdentity + pixelTarget + displayScale + ordered Processor identifiers
 ```
 
-Cache Key/access identity 不能单独授权 Network 或 Decode 合并。Network 只信任 Client 给出的 Request Identity；Decode 只信任某次不可变 Data snapshot 创建的 `EncodedDataWorkIdentity`。Data Store 的每次独立命中都生成新 snapshot token，相同 Cache-only Work 的 Consumer 才共享该 token。
+Client 的 Request Identity 决定可加入哪一代活跃网络资源，尺寸和倍率决定该资源内可加入哪次解码。Data Store 的每次独立命中都生成新 snapshot token，相同 Cache-only Work 的 Consumer 共享该次读取与解码。
 
 ## 运行流程
 
@@ -183,14 +183,14 @@ flowchart TD
     Recheck -- "yes" --> Poster
     Recheck -- "no" --> Read["await Data Store lookup"]
     Read --> DataResult{"Data result"}
-    DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Decode Coalescer"]
+    DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Ordered decoder fallback"]
     DataResult -- "nil" --> Prepare["Per-Consumer Client preparation"]
     HasData -- "no" --> Prepare
 
     Prepare --> NetworkLoad["Network-capable Image Load Coalescer"]
     NetworkLoad --> Race{"Image Cache recheck hit?"}
     Race -- "yes" --> Poster
-    Race -- "no" --> Network["Network Coalescer"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
+    Race -- "no" --> Network["Register resource + decode geometry"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
 
     Decode --> Origin{"Source origin"}
     Origin -- "Data Cache" --> Process["Process if requested"]

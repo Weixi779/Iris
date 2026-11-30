@@ -43,7 +43,7 @@ public struct NetworkResponse: Sendable {
 
 `NetworkClient` 是唯一公共替换边界，完整拥有请求准备、Identity、网络执行、响应验证与转换，以及 Task cancellation 到底层工作的桥接。
 
-`request(for:)` 可以异步准备 Token、Header 和签名，但必须返回冷 Request，不得提前启动 Response 工作。Request operation 由 Pipeline 在 KeyedTaskCoalescer 内执行。
+`request(for:)` 可以异步准备 Token、Header 和签名，但必须返回冷 Request，不得提前启动 Response 工作。Pipeline 在创建本次活跃网络资源时启动 Request operation。
 
 需要认证 GET、POST、自定义 Session/Delegate、Alamofire 或私有协议时，实现完整 Client。Iris 不公开 RequestBuilder 或 Transport 协议。
 
@@ -58,13 +58,13 @@ extension NetworkRequest {
 }
 ```
 
-两个 Identity 相等表示：在同一个 Pipeline-scoped KeyedTaskCoalescer 内，通过该 Client 执行时可以安全共享同一份 Response。
+在同一个 Pipeline 内，相等的 Identity 允许共享一份 Response，包括下载已结束、仍有尺寸正在解码的期间。
 
 - Client 负责生成 Identity；
-- Identity 的 equality 和 hash 在 Execution 生命周期内必须稳定；
+- Identity 的 equality 和 hash 在整个活跃资源生命周期内必须稳定；
 - 默认 Client 使用完整 URL，path、query 与 CDN 参数均参与相等性；
 - 无法稳定快照账号、Header、Cookie 或认证状态时使用 `.unique()`；
-- `.unique()` 仍进入 KeyedTaskCoalescer，但不会加入其他工作；
+- `.unique()` 每次调用都产生独立的资源身份；
 - Identity 只服务进程内网络工作，不是 Cache Key、资源 signature 或 Decode Identity。
 
 ## Iris 默认实现
@@ -135,13 +135,13 @@ URL
 → NetworkClient
 → NetworkRequest
 → Image Coalescer operation
-  → Network Coalescer
+  → NetworkImageResources（登记资源及解码尺寸）
   → NetworkResponse
   → EncodedImageData
 → Decoding
 ```
 
-Pipeline 在最终不可变 bytes 形成后创建 `EncodedDataWorkIdentity`。它是一次进程内 snapshot 证明，不由 Client 创建，也不能持久化为 Cache Key。
+Pipeline 为一代下载分配唯一的 `EncodedDataWorkIdentity`，成功后将它与响应字节一起交付。该身份只在本次执行中有效。
 
 外层 Network-capable Image Work 的完整身份是：
 
@@ -152,9 +152,10 @@ NetworkImageLoadWorkIdentity
 + ImageCacheAccessIdentity?
 + pixelTarget
 + displayScale
++ ordered Processor identifiers
 ```
 
-Cache access 决定这次完整 Load 可以读取和回写的逻辑 keyspace；相同 Request Identity、pixel target 与 display scale，但 Cache access 不同的 Load 只能共享内层 Network Work，不能合并整条 Decode/回写链路。未配置对应 Cache 时省略该 access；两类 Cache 都未配置时才退化为 Request Identity + pixel target + display scale。内层 Network Work 始终只使用 Request Identity，因此不同 pixel target/scale 仍可共享相同 encoded response。
+Cache access 决定完整 Load 可以读取和回写的逻辑 keyspace。不同 Cache access 的 Load 可以共享同一活跃资源及相同尺寸的解码，各自负责回写。两类 Cache 都未配置时，完整工作由 Request Identity、pixel target、display scale 和有序 Processor identities 决定。
 
 ## 错误边界
 

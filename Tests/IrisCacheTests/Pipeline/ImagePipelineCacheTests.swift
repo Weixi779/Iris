@@ -1046,6 +1046,41 @@ struct ImagePipelineCacheTests {
         #expect(await dataStore.insertedKeys == [1])
     }
 
+    @Test("A nested load with caching disabled uses its own cache scope")
+    func nestedLoadIsolatesCacheAccess() async throws {
+        let innerRequest = featureRequest("inner")
+        let innerClient = CacheClient(data: Data([0x02]))
+        let innerImage = try posterContainer()
+        let innerPipeline = ImagePipeline(
+            networkClient: innerClient,
+            decoders: [CacheDecoder(outcome: .container(innerImage))],
+        )
+
+        let outerRequest = featureRequest("outer", processors: [
+            ImageProcessor(identifier: "nested-image") { _ in
+                try await innerPipeline.image(for: innerRequest).image
+            },
+        ])
+        let imageStore = CacheImageStore()
+        let imageCache = ImageCache(store: imageStore)
+        let dataStore = CacheDataStore<String>(data: nil)
+        let outerPipeline = ImagePipeline(
+            networkClient: CacheClient(data: Data([0x01])),
+            decoders: [CacheDecoder(outcome: .container(try posterContainer()))],
+            imageCache: imageCache,
+            dataCache: ImageDataCache(store: dataStore),
+        )
+
+        let result = try await outerPipeline.image(for: outerRequest)
+
+        #expect(result.image === innerImage.image)
+        #expect(await innerClient.responseCount == 1)
+        #expect(await dataStore.valueKeys == [outerRequest.url.absoluteString])
+        #expect(await dataStore.insertedKeys == [outerRequest.url.absoluteString])
+        #expect(imageStore.insertCount == 1)
+        #expect(imageCache.value(for: outerRequest) === innerImage.image)
+    }
+
     @Test("One ImageCache endpoint is one compatible Decode result domain")
     func compatiblePipelinesShareOneImageCacheEndpoint() async throws {
         let store = CacheImageStore()

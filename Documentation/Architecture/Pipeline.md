@@ -61,12 +61,13 @@ ImagePipeline
 ├── ImageDataCache?
 ├── KeyedTaskCoalescer<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
 ├── KeyedTaskCoalescer<NetworkImageLoadWorkIdentity, ImageContainer>
-├── KeyedTaskCoalescer<NetworkRequest.Identity, EncodedImageData>
-├── KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>
+├── NetworkImageResources[NetworkRequest.Identity]
+│   ├── download → EncodedImageData
+│   └── active decodes[DecodeGeometry]
 └── KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>
 ```
 
-Pipeline 使用引用语义，但不是 Actor。五个 KeyedTaskCoalescer Actor 分别拥有 Cache-only Load、Network-capable Load、Network、Decode 与 Process 的进行中状态，实际读取、网络、解码和加工工作都在 Actor 隔离域外执行。
+每个 Pipeline 持有三个 KeyedTaskCoalescer，分别协调 Cache-only Load、Network-capable Load 和 Process。NetworkImageResources 在同一次 actor 登记中选择网络资源并加入对应尺寸的解码。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 拥有的、可选且配置完成的 `final class` facade。Pipeline 只依赖它们的 request-facing 语义与 package-only access snapshot；Key Provider、Store 合同、configured endpoint construction、状态、算法和 I/O 属于 `IrisCache`。Pipeline 不导入 `IrisCache`，也不拆解 Store 层级或热改 Cache 配置。
 
@@ -90,14 +91,13 @@ image(for: ImageRequest)
     → Cached Image Load Coalescer
     → Image Cache recheck
     → Data Store lookup
-    → hit: create one EncodedDataWorkIdentity → Decode Coalescer → Process if requested
+    → hit: decode this read → Process if requested
     → miss: finish Cache-only Work
 → per-Consumer client.request(for: url)
 → Network-capable Image Load Coalescer
   → Image Cache recheck
-  → Network Coalescer → cold request operation
-  → EncodedImageData(Data + one snapshot token)
-  → Decode Coalescer → ordered Decoder fallback
+  → register resource + requested decode geometry
+  → await shared bytes → ordered Decoder fallback
   → Data Cache insert, when configured
   → Process Coalescer, when processors are present
   → poster: Image Cache insert / animated: skip Image Cache
@@ -106,9 +106,11 @@ image(for: ImageRequest)
 
 每个公开 Load 最多让 Image Key Provider 在 fast lookup 前生成一次 Key；只有 Image miss 后才让 Data Key Provider 最多生成一次 Key。两类 access snapshot 各自在后续 Work 内重查、读写和 Work Identity 中复用。Cache-only 命中发生在 Client preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Client 生成的 Network Identity 能重新授权网络合并。
 
+Image Cache miss 后，`image(for:)` 通过私有 `TaskLocal` 绑定这次加载的两份可选缓存访问对象。Cache-only 和回源路径各自读取这份快照，用它构造合并身份，并在共享操作内重查和写回同一组缓存。嵌套调用 `image(for:)` 时，内层加载使用自己的缓存配置，包括两级缓存都关闭的情况。Network、Decode 和 Process 可以被不同缓存目标的加载共享，它们的输入和合并身份仍由调用处显式提供。
+
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 
-五个 KeyedTaskCoalescer 都只保留进行中的 Execution。结果缓存完全属于 Cache endpoint，KeyedTaskCoalescer 不承担顺序请求的终态复用。
+每个尺寸的解码完成即摘表。只要还有解码需求，活跃资源就保留本次下载的输入。最后一个需求退出时摘除资源并取消仍在进行的下载。下载失败时先摘除本代，再交付错误。写盘和 Processor 在资源之外执行。
 
 Processor 失败时，已经写入的有效 encoded Data 保留，Image Cache 不准入，加载失败；取消不包装为 processing 错误。非空加工链明确拒绝动画输入与系统可识别的动画输出，空链保持原动画合同。详见[加工合同](Processing.md)。
 
@@ -119,12 +121,12 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - Cached Image Load 根据 Data Cache access、可选 Image Cache access、pixel target、display scale 与有序 Processor identities 合并完整 Cache-only read → Decode → Process；
 - Network-capable Image Load 根据 Client 的 `NetworkRequest.Identity`、可选 Cache access、pixel target、display scale 与有序 Processor identities 合并回源链路；
 - Network 只根据 `NetworkRequest.Identity` 合并；pixel target 与 displayScale 不参与网络身份；
-- Decode 根据 encoded snapshot、pixel target 与 displayScale 合并；URL 不重复进入 Decode Key；
+- 网络资源内的 Decode 按 pixel target 与 displayScale 合并。磁盘命中由完整 Cache-only Load 执行解码。
 - Process 根据 Decode Work Identity 与有序 Processor identities 合并整条加工链，不共享部分前缀；
 - Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
 - 同一 URL 的不同 pixel target/scale 可以共享网络 Data，但必须独立 Decode；
 - 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
-- Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Coalescer，且配置不可变；
+- Decoder 配置不进入每个 Decode Key，因为资源表属于单个 Pipeline，且配置不可变；
 - Client preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
 - 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale + Processor identities；
 - Work 完成即移除 Execution，顺序调用会重新执行，Pipeline 不把 KeyedTaskCoalescer 当缓存。

@@ -74,23 +74,15 @@ stream 正常完成时必定已经 yield 一个 Output，失败则 finish(throwi
 
 最后等待者退出后，旧 operation 可能忽略取消继续运行。准确保证是“同 Key 至多有一个当前可加入的共享执行”，不是物理上永远只有一个任务。新执行可以开始，旧执行的晚到完成通过对象身份检查被拒绝。
 
-## Pipeline 的五个实例
+## Pipeline 中的使用
 
 | 属性 | Key | Output |
 | --- | --- | --- |
 | cachedImageCoalescer | CachedImageLoadWorkIdentity | CacheLookup<ImageContainer> |
 | imageCoalescer | NetworkImageLoadWorkIdentity | ImageContainer |
-| networkCoalescer | NetworkRequest.Identity | EncodedImageData |
-| decodeCoalescer | DecodeWorkIdentity | ImageContainer |
 | processCoalescer | ProcessWorkIdentity | ImageContainer |
 
-各实例共享泛型实现，但不共享状态和领域规则；暂不建立独立 target。IrisCache、IrisPresentation 与 IrisAnimation 不直接操作协调器。
-
-两个外层 Load 的区别来自领域所有权：Cache-only miss 前还没有 Client Identity，协调器不能猜测它和 Network-capable Load 等价。没有配置对应缓存时不创建空缓存工作。
-
-Network operation 在成功后创建一次 EncodedDataWorkIdentity，并把它与 bytes 一起交付；所有等待者收到同一个 encoded snapshot identity，才能继续共享 Decode。Data Store 每次独立读取创建新 snapshot identity，同一次外层缓存加载的调用者共享它。
-
-Decode 按 encoded snapshot、pixel target 与 display scale 合并。Process 按 DecodeWorkIdentity 与有序 Processor identifiers 合并整条加工链。外层 Load identity 同样包括加工数组；不同加工链仍可共享兼容的 Network 和 Decode 工作。
+Cache-only miss 后，每个调用者准备自己的 NetworkRequest，完整网络 Load 在内存复查后向 `NetworkImageResources` 登记尺寸需求。该资源表与三个协调器复用 `InFlightTasks` 的同步登记、独立等待和清理逻辑。每个活跃网络资源持有一次下载，以及按尺寸和倍率登记的解码工作。最后一个尺寸退出时移除资源。磁盘快照由各自的 Cache-only Load 解码。
 
 外层 run 的 operation 内继续调用内层 run。取消某个公开调用者只结束它的外层等待；最后一位离开才取消外层 operation，随后通过正在等待的内层 run 或 Store 操作传递取消。内层仍有其他等待者时，其底层工作继续。各阶段的取消检查阻止迟到结果开启下一阶段或写入最终缓存。
 

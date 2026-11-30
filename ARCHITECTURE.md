@@ -93,7 +93,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 
 默认缓存由 `IrisCache` 自己拥有内存 LRU、文件系统边界、磁盘索引和串行 I/O，不依赖 Latte。Latte 仅作为设计参考，完整缓存仍可通过现有 Store 合同替换。默认磁盘初始化失败会报告并退回内存组合，加载时的读写失败由 Pipeline 报告并降级；主动清理保留失败结果。
 
-具体的 Store/endpoint 合同、五个 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
+具体的 Store/endpoint 合同、各阶段的 Work Identity 与 cache-first 运行流程见 [Caching 技术架构](Documentation/Architecture/Caching.md)。
 
 ## 请求与网络
 
@@ -113,14 +113,14 @@ Network 只保留一个公共替换边界：`NetworkClient`。每次加载时，
 URL
 → Client.request(for:)
 → Request（RequestIdentity + cold operation）
-→ KeyedTaskCoalescer
+→ NetworkImageResources
 → operation
 → Response（Data + URLResponse?）
 ```
 
-Client 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 KeyedTaskCoalescer 选中的 operation 开始。冷执行是 Client 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
+Client 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行由 Pipeline 在创建活跃网络资源时启动。冷执行是 Client 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
 
-Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。当前 KeyedTaskCoalescer 只需要 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
+Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。活跃网络资源使用 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
 
 Iris 不再公开 RequestBuilder 或 Transport 协议。它们确实能提供局部替换与复用，但当前没有真实生产消费者证明这些能力值得成为公共架构；需要认证 GET、POST、Alamofire、自定义 Session/Delegate、响应解密或私有协议时，实现完整 Client。自定义 Client 交付标准 encoded `Data` 后，结果重新进入统一的缓存、Decode、Process 与 UI Pipeline。
 
@@ -202,7 +202,7 @@ ImageDecoding 协议可以跨平台，具体实现不强制覆盖全部平台。
 
 ### Decode identity
 
-每个 Pipeline 拥有独立 Decode Coalescer，且 Decoder 链在初始化后不变，因此 Decoder 配置由 Coalescer 的所有权隔离，不需要调用方再提供 Recipe Identity：
+每个 Pipeline 有独立的活跃网络资源表和固定的 Decoder 链。同一资源按像素边界和倍率登记解码。将结果交给 Process 时使用完整的输入身份。
 
 ```text
 DecodeWorkIdentity
@@ -211,10 +211,10 @@ DecodeWorkIdentity
     + displayScale
 ```
 
-- `EncodedDataWorkIdentity` 是进程内的共享证明，不是 URL、资源身份、内容摘要或持久缓存 Key；共享的 encoded-data producer 在最终不可变 bytes 形成后创建一次，并把 Data 与 Identity 原子交付给全部 Consumer；
-- Network Coalescer 的共享输出必须已经包含该 Identity，不能让每个 Consumer 收到 Data 后分别生成；二级 Store 没有可信的原子 entry revision 时每次读取生成新 Identity，允许少合并但绝不猜测相等；
+- 每一代下载有一个 `EncodedDataWorkIdentity`，下载成功后随本次输入一起交付给各个解码分支。
+- 二级 Store 每次独立读取都有独立的输入身份。
 - 已规范化的 `pixelTarget` 与 `displayScale` 都参与严格相等性；即使没有 pixel target，不同 scale 也不能合并；
-- URL 不进入 Decode Key，encoded snapshot 已经证明本次 Data 来源；
+- 网络资源已确定本次解码的输入来源。
 - Decoder Session、priority 和执行策略不进入结果 Identity；
 - Work Identity 整体不可持久化，也不复用为最终图片缓存 Key；最终结果兼容性由配置完成的 Image Cache endpoint 与 backing logical keyspace 边界承担。
 
@@ -298,10 +298,10 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 
 - 同一份网络、解码或处理工作应能够按合适的阶段合并，而不是让每个 View 重复执行。
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
-  - `NetworkRequest.Identity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Coalescer；
+  - `NetworkRequest.Identity` 标识 Pipeline 内的一次活跃网络资源。相等的身份允许在下载及其解码期间共享响应。每次调用 `.unique()` 都产生独立身份。
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
   - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Client / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
-  - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
+  - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，用于标识本代下载的输入或一次独立的磁盘读取；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
 - 派生 Work Identity 只组合对应阶段所需的基础身份与结果语义：
   - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
   - `NetworkImageLoadWorkIdentity = NetworkRequest.Identity + ImageDataCacheAccessIdentity? + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
@@ -321,7 +321,7 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 
 首版预取以 `ImagePipeline.prefetch` 提供有限并发、可等待和可取消的批次；每批去重并返回逐张结果，复用现有 Load 路径。并发上限只属于该批次，不改变 KeyedTaskCoalescer 或整个 Pipeline 的调度合同。详见[预取合同](Documentation/Architecture/Prefetching.md)。
 
-Iris 当前只实现一种泛型 KeyedTaskCoalescer，并由 Pipeline 持有五个类型化实例：Cached Image Load、Network-capable Image Load、Network、Decode 与 Process。它们共享实现，但不共享 Key、Value 或阶段语义。
+每个 Pipeline 用 KeyedTaskCoalescer 管理 Cached Image Load、Network-capable Image Load 和 Process。NetworkImageResources 按 NetworkRequest.Identity 选择活跃资源，同时按尺寸与倍率登记解码需求。最后一个解码需求退出时移除资源。两类协调器都使用 InFlightTasks 登记和清理等待者。
 
 KeyedTaskCoalescer 并非无状态组件。只要支持工作合并，就必然维护正在执行的 `Key -> Work` 映射、等待者登记、底层任务引用、优先级以及完成和取消时的清理状态。Iris 的决定是用 Actor 隔离这些状态，而不是使用 `NSLock`、`os_unfair_lock` 或让调用方负责同步。
 

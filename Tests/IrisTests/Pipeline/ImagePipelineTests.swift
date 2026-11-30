@@ -224,14 +224,8 @@ struct ImagePipelineTests {
             displayScale: 3,
         )
 
-        let encodedData = EncodedImageData(
-            data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity(),
-        )
-        // Both calls must use the same snapshot. Otherwise separate encoded
-        // identities could hide a missing displayScale in the Decode key.
-        let first = Task { try await pipeline.decode(encodedData, for: firstRequest) }
-        let second = Task { try await pipeline.decode(encodedData, for: secondRequest) }
+        let first = Task { try await pipeline.image(for: firstRequest) }
+        let second = Task { try await pipeline.image(for: secondRequest) }
         defer {
             first.cancel()
             second.cancel()
@@ -287,6 +281,170 @@ struct ImagePipelineTests {
 
         #expect(await client.responseCount == 2)
         #expect(await decoderRecorder.names == ["decoder", "decoder"])
+    }
+
+    @Test("A late processed request joins an active decode before requesting bytes")
+    func lateRequestSharesActiveDecode() async throws {
+        let client = LateRequestClient()
+        let decoder = try GatedSizeDecoder()
+        let pipeline = ImagePipeline(networkClient: client, decoders: [decoder])
+        let cover = try ImageRequest(
+            url: PipelineTestURL.value,
+            pixelTarget: PixelSize(width: 400, height: 400),
+            displayScale: 1,
+        )
+        let processed = PipelineSignal()
+        let card = try ImageRequest(
+            url: cover.url,
+            pixelTarget: cover.pixelTarget,
+            displayScale: 1,
+            processors: [ImageProcessor(identifier: "card") { image in
+                processed.signal()
+                return image
+            }],
+        )
+        let first = Task { try await pipeline.image(for: cover) }
+        defer {
+            first.cancel()
+            decoder.release400.signal()
+        }
+        try await decoder.started400.wait()
+
+        let second = Task { try await pipeline.image(for: card) }
+        defer { second.cancel() }
+        try await client.secondLookupOrFetch.wait()
+        first.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await first.value }
+        decoder.release400.signal()
+        _ = try await second.value
+
+        #expect(processed.wasSignalled)
+        #expect(await client.responseCount == 1)
+        #expect(await decoder.widths == [400])
+    }
+
+    @Test("An active 800px decode keeps the input but does not keep a finished 400px decode")
+    func lateSizeSharesOnlyActiveWork() async throws {
+        let client = ImmediatePipelineClient(data: Data([1]))
+        let decoder = try GatedSizeDecoder()
+        let pipeline = ImagePipeline(networkClient: client, decoders: [decoder])
+        let small = try ImageRequest(
+            url: PipelineTestURL.value,
+            pixelTarget: PixelSize(width: 400, height: 400),
+            displayScale: 1,
+        )
+        let large = try ImageRequest(
+            url: small.url,
+            pixelTarget: PixelSize(width: 800, height: 800),
+            displayScale: 1,
+        )
+        let first = Task { try await pipeline.image(for: small) }
+        defer {
+            first.cancel()
+            decoder.release400.signal()
+        }
+        try await decoder.started400.wait()
+        let second = Task { try await pipeline.image(for: large) }
+        defer {
+            second.cancel()
+            decoder.release800.signal()
+        }
+        try await decoder.started800.wait()
+        #expect(await client.responseCount == 1)
+
+        decoder.release400.signal()
+        _ = try await first.value
+        _ = try await pipeline.image(for: small)
+        #expect(await decoder.widths == [400, 800, 400])
+        #expect(await client.responseCount == 1)
+
+        decoder.release800.signal()
+        _ = try await second.value
+        _ = try await pipeline.image(for: small)
+        #expect(await client.responseCount == 2)
+    }
+
+    @Test("A slow processor does not keep the network resource open")
+    func processingEndsResourceSharing() async throws {
+        let processing = PipelineSignal()
+        let release = PipelineSignal()
+        let processor = ImageProcessor(identifier: "card") { image in
+            processing.signal()
+            try await release.wait()
+            return image
+        }
+        let client = ImmediatePipelineClient(data: try TestImageFactory.encodedImage(width: 8, height: 4))
+        let pipeline = ImagePipeline(networkClient: client)
+        let cover = ImageRequest(url: PipelineTestURL.value)
+        let card = ImageRequest(url: cover.url, processors: [processor])
+        let first = Task { try await pipeline.image(for: card) }
+        defer {
+            release.signal()
+            first.cancel()
+        }
+        try await processing.wait()
+        _ = try await pipeline.image(for: cover)
+        #expect(await client.responseCount == 2)
+        release.signal()
+        _ = try await first.value
+    }
+
+    @Test("A failed network resource can immediately retry with the same identity")
+    func failedResourceRetries() async throws {
+        let resources = NetworkImageResources()
+        let key = NetworkRequest.Identity(PipelineTestURL.value)
+        let geometry = DecodeGeometry(ImageRequest(url: PipelineTestURL.value))
+        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let failure = NetworkRequest(identity: key) { throw URLError(.timedOut) }
+        await #expect(throws: URLError(.timedOut)) {
+            _ = try await resources.load(failure, geometry: geometry) { _ in
+                Issue.record("A failed download reached the decoder")
+                return image
+            }
+        }
+        let retry = NetworkRequest(identity: key) { NetworkResponse(data: Data([2]), urlResponse: nil) }
+        let recovered = try await resources.load(retry, geometry: geometry) { _ in image }
+        #expect(recovered.source.data == Data([2]))
+    }
+
+    @Test("One decode failure leaves the other size and its input available")
+    func decodeFailureIsLocalToItsSize() async throws {
+        let resources = NetworkImageResources()
+        let url = PipelineTestURL.value
+        let original = ImageRequest(url: url)
+        let thumbnail = try ImageRequest(url: url, pixelTarget: PixelSize(width: 400, height: 400), displayScale: 1)
+        let key = NetworkRequest.Identity(url)
+        let network = NetworkRequest(identity: key) { NetworkResponse(data: Data([1]), urlResponse: nil) }
+        let sameResource = NetworkRequest(identity: key) {
+            Issue.record("A failed decode retired a resource still used by another size")
+            throw URLError(.badServerResponse)
+        }
+        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let started = PipelineSignal()
+        let release = PipelineSignal()
+        let first = Task {
+            try await resources.load(network, geometry: DecodeGeometry(original)) { _ in
+                started.signal()
+                try await release.wait()
+                return image
+            }
+        }
+        defer {
+            release.signal()
+            first.cancel()
+        }
+        try await started.wait()
+
+        let geometry = DecodeGeometry(thumbnail)
+        await #expect(throws: ImageDecodingError.unsupportedFormat) {
+            _ = try await resources.load(sameResource, geometry: geometry) { _ in
+                throw ImageDecodingError.unsupportedFormat
+            }
+        }
+        let retry = try await resources.load(sameResource, geometry: geometry) { _ in image }
+        release.signal()
+        let completed = try await first.value
+        #expect(retry.source.workIdentity == completed.source.workIdentity)
     }
 
     @Test("Completed work is not retained as a cache")
@@ -358,14 +516,10 @@ struct ImagePipelineTests {
             url: PipelineTestURL.value,
             displayScale: 1,
         )
-        let encodedData = EncodedImageData(
-            data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity(),
-        )
         let releaseHandoff = PipelineSignal()
         let consumer = Task {
             await releaseHandoff.waitIgnoringCancellation()
-            return try await pipeline.decode(encodedData, for: request)
+            return try await pipeline.decode(Data([1]), for: DecodeGeometry(request))
         }
 
         consumer.cancel()
@@ -379,47 +533,36 @@ struct ImagePipelineTests {
 
     @Test("A cancelled Decode execution is removed and can be retried")
     func cancelledDecodeCanBeRetried() async throws {
-        let decodeStarted = PipelineCountEvent(expectedCount: 1)
-        let releaseDecode = PipelineCountEvent(expectedCount: 1)
-        let probe = ControlledPipelineDecoderProbe(
-            container: ImageContainer(
-                image: try TestImageFactory.platformImage(),
-                animation: .poster,
-            ),
-            started: decodeStarted,
-            release: releaseDecode,
-        )
-        let pipeline = ImagePipeline(
-            networkClient: ImmediatePipelineClient(data: Data([0x01])),
-            decoders: [ControlledPipelineDecoder(probe: probe)],
-        )
-        let request = try ImageRequest(
-            url: PipelineTestURL.value,
-            displayScale: 1,
-        )
-        let encodedData = EncodedImageData(
-            data: Data([0x01]),
-            workIdentity: EncodedDataWorkIdentity(),
-        )
+        let resources = NetworkImageResources()
+        let geometry = DecodeGeometry(ImageRequest(url: PipelineTestURL.value))
+        let key = NetworkRequest.Identity(PipelineTestURL.value)
+        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let started = PipelineSignal()
+        let release = PipelineSignal()
+        let finished = PipelineSignal()
+        let first = NetworkRequest(identity: key) { NetworkResponse(data: Data([1]), urlResponse: nil) }
         let cancelled = Task {
-            try await pipeline.decode(encodedData, for: request)
+            try await resources.load(first, geometry: geometry) { _ in
+                started.signal()
+                await release.waitIgnoringCancellation()
+                defer { finished.signal() }
+                try Task.checkCancellation()
+                return image
+            }
         }
         defer {
+            release.signal()
             cancelled.cancel()
-            Task { await releaseDecode.signal() }
         }
-
-        try await decodeStarted.wait()
+        try await started.wait()
         cancelled.cancel()
-        await #expect(throws: CancellationError.self) {
-            _ = try await cancelled.value
-        }
+        await #expect(throws: CancellationError.self) { _ = try await cancelled.value }
 
-        await releaseDecode.signal()
-        try await probe.cancelled.wait()
-        _ = try await pipeline.decode(encodedData, for: request)
-
-        #expect(await probe.invocations.count == 2)
+        let retry = NetworkRequest(identity: key) { NetworkResponse(data: Data([2]), urlResponse: nil) }
+        let decoded = try await resources.load(retry, geometry: geometry) { _ in image }
+        #expect(decoded.source.data == Data([2]))
+        release.signal()
+        try await finished.wait()
     }
 
     @Test("Cancelling one equal-load Consumer during Network preserves shared work")
@@ -595,6 +738,7 @@ struct ImagePipelineTests {
         await #expect(throws: CancellationError.self) {
             _ = try await consumer.value
         }
+        try await client.cancellationRequested.wait()
         client.releaseResponse.signal()
         try await client.responseFinished.wait()
 
@@ -632,6 +776,7 @@ struct ImagePipelineTests {
         await #expect(throws: CancellationError.self) {
             _ = try await consumer.value
         }
+        try await decodeProbe.cancellationRequested.wait()
         await releaseDecode.signal()
         try await decodeProbe.cancelled.wait()
 
@@ -669,7 +814,52 @@ private struct FailingPipelineClient: NetworkClient {
     }
 }
 
+/// Signals when the second request compares its identity with active work,
+/// or starts a second fetch if no work remains to join.
+private actor LateRequestClient: NetworkClient {
+    nonisolated let secondLookupOrFetch = PipelineSignal()
+    private var isFirstRequest = true
+    private(set) var responseCount = 0
+
+    func request(for url: URL) -> NetworkRequest {
+        let signal = isFirstRequest ? PipelineSignal() : secondLookupOrFetch
+        isFirstRequest = false
+        return NetworkRequest(identity: .init(ObservedPipelineIdentity(value: 1, comparisonObserved: signal))) {
+            await self.response(signal)
+        }
+    }
+
+    private func response(_ signal: PipelineSignal) -> NetworkResponse {
+        responseCount += 1
+        signal.signal()
+        return NetworkResponse(data: Data([1]), urlResponse: nil)
+    }
+}
+
+private actor GatedSizeDecoder: ImageDecoding {
+    nonisolated let started400 = PipelineSignal()
+    nonisolated let started800 = PipelineSignal()
+    nonisolated let release400 = PipelineSignal()
+    nonisolated let release800 = PipelineSignal()
+    private(set) var widths: [UInt64] = []
+    private let image: PlatformImage
+
+    init() throws {
+        image = try TestImageFactory.platformImage()
+    }
+
+    func decode(_ data: Data, pixelTarget: PixelSize?, displayScale: CGFloat) async throws -> ImageContainer? {
+        let width = try #require(pixelTarget?.width)
+        widths.append(width)
+        let (started, release) = width == 400 ? (started400, release400) : (started800, release800)
+        started.signal()
+        try await release.wait()
+        return ImageContainer(image: image, animation: .poster)
+    }
+}
+
 private actor ControlledPipelineClient: NetworkClient {
+    nonisolated let cancellationRequested = PipelineSignal()
     nonisolated let responseStarted = PipelineSignal()
     nonisolated let releaseResponse = PipelineSignal()
     nonisolated let responseFinished = PipelineSignal()
@@ -696,7 +886,11 @@ private actor ControlledPipelineClient: NetworkClient {
     private func response() async throws -> NetworkResponse {
         responseCount += 1
         responseStarted.signal()
-        await releaseResponse.waitIgnoringCancellation()
+        await withTaskCancellationHandler {
+            await releaseResponse.waitIgnoringCancellation()
+        } onCancel: {
+            self.cancellationRequested.signal()
+        }
         if Task.isCancelled {
             cancellationCount += 1
         }
@@ -807,6 +1001,7 @@ private struct RecordingPipelineDecoder: ImageDecoding {
 }
 
 private actor ControlledPipelineDecoderProbe {
+    nonisolated let cancellationRequested = PipelineSignal()
     let cancelled = PipelineCountEvent(expectedCount: 1)
 
     private let container: ImageContainer
@@ -836,7 +1031,11 @@ private actor ControlledPipelineDecoderProbe {
             ),
         )
         await started.signal()
-        await release.waitIgnoringCancellation()
+        await withTaskCancellationHandler {
+            await release.waitIgnoringCancellation()
+        } onCancel: {
+            self.cancellationRequested.signal()
+        }
         if Task.isCancelled {
             cancellationCount += 1
             await cancelled.signal()
@@ -879,6 +1078,7 @@ private struct ObservedPipelineIdentity: Hashable, Sendable {
 private final class PipelineSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var isSignalled = false
+    var wasSignalled: Bool { lock.withLock { isSignalled } }
     private var continuations: [
         UUID: CheckedContinuation<Void, Never>
     ] = [:]

@@ -7,7 +7,8 @@
 //
 
 extension NetworkRequest {
-    /// The identity of one safely shareable in-flight network operation.
+    /// Equal identities allow one pipeline to share a response while any requested
+    /// decoding of that resource is still active, including after transfer completes.
     ///
     /// The captured value is process-local. It is neither a persistent cache key
     /// nor a digest of a request. Equality includes both the value's concrete type

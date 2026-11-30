@@ -24,11 +24,7 @@ public final class ImagePipeline: Sendable {
         NetworkImageLoadWorkIdentity,
         ImageContainer,
     >()
-    private let networkCoalescer = KeyedTaskCoalescer<
-        NetworkRequest.Identity,
-        EncodedImageData,
-    >()
-    private let decodeCoalescer = KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>()
+    private let networkResources = NetworkImageResources()
     private let processCoalescer = KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>()
 
     /// Creates a configured Pipeline.
@@ -70,92 +66,15 @@ public final class ImagePipeline: Sendable {
         do {
             try Task.checkCancellation()
 
-            let imageCacheAccess = imageCache?.access(for: request)
+            var cache = LoadCache(image: imageCache?.access(for: request))
+            if let poster = try cache.cachedPoster() { return poster }
 
-            if let image = try cachedImage(using: imageCacheAccess) {
-                return Self.posterContainer(for: image)
-            }
-
-            let dataCacheAccess = dataCache?.access(for: request.url)
-
-            if let dataCacheAccess {
-                let identity = CachedImageLoadWorkIdentity(
-                    dataCache: dataCacheAccess.identity,
-                    imageCache: imageCacheAccess?.identity,
-                    pixelTarget: request.pixelTarget,
-                    displayScale: request.displayScale,
-                    processorIdentifiers: request.processorIdentifiers,
-                )
-                let cachedResult = try await cachedImageCoalescer.run(
-                    key: identity,
-                ) { [self] in
-                    try await loadCachedImage(
-                        for: request,
-                        imageCache: imageCacheAccess,
-                        dataCache: dataCacheAccess,
-                    )
-                }
-
-                switch cachedResult {
-                case let .hit(container):
+            cache.data = dataCache?.access(for: request.url)
+            return try await LoadCache.$current.withValue(cache) {
+                if case let .hit(container) = try await loadCachedImage(for: request) {
                     return container
-                case .miss:
-                    break
                 }
-            }
-
-            try Task.checkCancellation()
-            let networkRequest = try await networkClient.request(
-                for: request.url,
-            )
-            try Task.checkCancellation()
-
-            let identity = NetworkImageLoadWorkIdentity(
-                networkRequestIdentity: networkRequest.identity,
-                dataCache: dataCacheAccess?.identity,
-                imageCache: imageCacheAccess?.identity,
-                pixelTarget: request.pixelTarget,
-                displayScale: request.displayScale,
-                processorIdentifiers: request.processorIdentifiers,
-            )
-            return try await imageCoalescer.run(
-                key: identity,
-            ) { [self] in
-                if let image = try cachedImage(using: imageCacheAccess) {
-                    return Self.posterContainer(for: image)
-                }
-
-                try Task.checkCancellation()
-                let encodedData = try await loadEncodedData(
-                    using: networkRequest,
-                )
-                try Task.checkCancellation()
-
-                let decoded = try await decode(encodedData, for: request)
-                try Task.checkCancellation()
-
-                if let dataCacheAccess {
-                    do {
-                        try await dataCacheAccess.insert(encodedData.data)
-                    } catch {
-                        try reportDataCacheFailure(
-                            error,
-                            operation: .write,
-                            url: request.url,
-                        )
-                    }
-                    try Task.checkCancellation()
-                }
-
-                // Keep valid encoded bytes even when a later transformation
-                // fails. Decoding failures still prevent Data Cache admission.
-                let container = try await process(decoded, encodedData: encodedData, for: request)
-
-                try storePoster(
-                    from: container,
-                    using: imageCacheAccess,
-                )
-                return container
+                return try await loadNetworkImage(for: request)
             }
         } catch {
             if Task.isCancelled {
@@ -165,36 +84,61 @@ public final class ImagePipeline: Sendable {
         }
     }
 
-    private func loadCachedImage(
-        for request: ImageRequest,
-        imageCache: ImageCacheAccess?,
-        dataCache: ImageDataCacheAccess,
-    ) async throws -> CacheLookup<ImageContainer> {
-        if let image = try cachedImage(using: imageCache) {
-            return .hit(Self.posterContainer(for: image))
-        }
+    private func loadCachedImage(for request: ImageRequest) async throws -> CacheLookup<ImageContainer> {
+        let cache = LoadCache.current
+        guard let dataCache = cache.data else { return .miss }
 
-        try Task.checkCancellation()
-        let cachedData: Data?
-        do {
-            cachedData = try await dataCache.value()
-        } catch {
-            try reportDataCacheFailure(error, operation: .read, url: request.url)
-            return .miss
-        }
-        guard let data = cachedData else {
+        let identity = CachedImageLoadWorkIdentity(
+            dataCache: dataCache.identity,
+            imageCache: cache.image?.identity,
+            pixelTarget: request.pixelTarget,
+            displayScale: request.displayScale,
+            processorIdentifiers: request.processorIdentifiers,
+        )
+        return try await cachedImageCoalescer.run(key: identity) { [self] in
+            if let poster = try cache.cachedPoster() { return .hit(poster) }
+
             try Task.checkCancellation()
-            return .miss
+            let cachedData: Data?
+            do {
+                cachedData = try await dataCache.value()
+            } catch {
+                try reportDataCacheFailure(error, operation: .read, url: request.url)
+                return .miss
+            }
+            try Task.checkCancellation()
+            guard let data = cachedData else { return .miss }
+
+            let source = EncodedDataWorkIdentity()
+            let decoded = try await decode(data, for: DecodeGeometry(request))
+            let container = try await process(decoded, source: source, for: request)
+            try cache.storePoster(from: container)
+            return .hit(container)
         }
+    }
+
+    private func loadNetworkImage(for request: ImageRequest) async throws -> ImageContainer {
+        try Task.checkCancellation()
+        let networkRequest = try await networkClient.request(for: request.url)
         try Task.checkCancellation()
 
-        let encodedData = EncodedImageData(data: data, workIdentity: EncodedDataWorkIdentity())
-        let decoded = try await decode(encodedData, for: request)
-        let container = try await process(decoded, encodedData: encodedData, for: request)
-        try Task.checkCancellation()
+        let cache = LoadCache.current
+        let identity = NetworkImageLoadWorkIdentity(
+            networkRequestIdentity: networkRequest.identity,
+            dataCache: cache.data?.identity,
+            imageCache: cache.image?.identity,
+            pixelTarget: request.pixelTarget,
+            displayScale: request.displayScale,
+            processorIdentifiers: request.processorIdentifiers,
+        )
+        return try await imageCoalescer.run(key: identity) { [self] in
+            if let poster = try cache.cachedPoster() { return poster }
 
-        try storePoster(from: container, using: imageCache)
-        return .hit(container)
+            let decoded = try await loadNetworkBase(using: networkRequest, for: request, dataCache: cache.data)
+            let container = try await process(decoded.image, source: decoded.source, for: request)
+            try cache.storePoster(from: container)
+            return container
+        }
     }
 
     private func reportDataCacheFailure(
@@ -211,87 +155,37 @@ public final class ImagePipeline: Sendable {
         try Task.checkCancellation()
     }
 
-    private func cachedImage(
-        using cache: ImageCacheAccess?,
-    ) throws -> PlatformImage? {
-        try Task.checkCancellation()
-        guard let cache else { return nil }
-
-        let image = cache.value()
-        try Task.checkCancellation()
-        return image
-    }
-
-    private func storePoster(
-        from container: ImageContainer,
-        using cache: ImageCacheAccess?,
-    ) throws {
-        try Task.checkCancellation()
-        guard let cache else { return }
-
-        if case .poster = container.animation {
-            cache.insert(container.image)
-            try Task.checkCancellation()
-        }
-    }
-
-    private static func posterContainer(for image: PlatformImage) -> ImageContainer {
-        ImageContainer(image: image, animation: .poster)
-    }
-
-    private func loadEncodedData(
-        using request: NetworkRequest,
-    ) async throws -> EncodedImageData {
-        try Task.checkCancellation()
-
-        return try await networkCoalescer.run(
-            key: request.identity,
-        ) {
-            let response = try await request.response()
-            try Task.checkCancellation()
-            return EncodedImageData(
-                data: response.data,
-                workIdentity: EncodedDataWorkIdentity(),
-            )
-        }
-    }
-
-    /// The explicit Network-to-Decode handoff. A Consumer already cancelled
-    /// when byte delivery completes is rejected before joining Decode work.
-    func decode(
-        _ encodedData: EncodedImageData,
+    private func loadNetworkBase(
+        using networkRequest: NetworkRequest,
         for request: ImageRequest,
-    ) async throws -> ImageContainer {
+        dataCache: ImageDataCacheAccess?,
+    ) async throws -> (image: ImageContainer, source: EncodedDataWorkIdentity) {
+        let geometry = DecodeGeometry(request)
+        let decoded = try await networkResources.load(networkRequest, geometry: geometry) { [self] data in
+            try await decode(data, for: geometry)
+        }
         try Task.checkCancellation()
 
-        let identity = DecodeWorkIdentity(
-            encodedData: encodedData.workIdentity,
-            pixelTarget: request.pixelTarget,
-            displayScale: request.displayScale,
-        )
-        let decoders = decoders
-        return try await decodeCoalescer.run(key: identity) {
-            try await Self.runDecoderChain(
-                encodedData.data,
-                pixelTarget: request.pixelTarget,
-                displayScale: request.displayScale,
-                using: decoders,
-            )
+        // Valid source bytes are admitted even if a later processor fails.
+        if let dataCache {
+            do {
+                try await dataCache.insert(decoded.source.data)
+            } catch {
+                try reportDataCacheFailure(error, operation: .write, url: request.url)
+            }
+            try Task.checkCancellation()
         }
+        return (decoded.image, decoded.source.workIdentity)
     }
 
-    private static func runDecoderChain(
-        _ data: Data,
-        pixelTarget: PixelSize?,
-        displayScale: CGFloat,
-        using decoders: [any ImageDecoding],
-    ) async throws -> ImageContainer {
+    @concurrent
+    func decode(_ data: Data, for geometry: DecodeGeometry) async throws -> ImageContainer {
         try Task.checkCancellation()
         for decoder in decoders {
             if let container = try await decoder.decode(
                 data,
-                pixelTarget: pixelTarget,
-                displayScale: displayScale,
+                pixelTarget: geometry.pixelTarget,
+                displayScale: geometry.displayScale,
             ) {
                 try Task.checkCancellation()
                 return container
@@ -303,9 +197,9 @@ public final class ImagePipeline: Sendable {
 
     /// Shares a complete chain only for the same encoded work and decode
     /// geometry. Different chains may still share Network and Decode work.
-    func process(
+    private func process(
         _ container: ImageContainer,
-        encodedData: EncodedImageData,
+        source: EncodedDataWorkIdentity,
         for request: ImageRequest,
     ) async throws -> ImageContainer {
         try Task.checkCancellation()
@@ -315,11 +209,7 @@ public final class ImagePipeline: Sendable {
             throw ImageProcessingError.unsupportedAnimation
         }
         let identity = ProcessWorkIdentity(
-            decode: DecodeWorkIdentity(
-                encodedData: encodedData.workIdentity,
-                pixelTarget: request.pixelTarget,
-                displayScale: request.displayScale,
-            ),
+            decode: DecodeWorkIdentity(encodedData: source, geometry: DecodeGeometry(request)),
             processorIdentifiers: request.processorIdentifiers,
         )
         return try await processCoalescer.run(key: identity) {
@@ -329,6 +219,31 @@ public final class ImagePipeline: Sendable {
             }
             try Task.checkCancellation()
             return ImageContainer(image: image, animation: .poster)
+        }
+    }
+}
+
+/// Only complete image loads use these accesses. Inner Network, Decode and
+/// Process work can be shared by loads with different cache destinations.
+private struct LoadCache: Sendable {
+    @TaskLocal static var current = LoadCache(image: nil)
+
+    let image: ImageCacheAccess?
+    var data: ImageDataCacheAccess?
+
+    func cachedPoster() throws -> ImageContainer? {
+        try Task.checkCancellation()
+        guard let image else { return nil }
+        let poster = image.value()
+        try Task.checkCancellation()
+        return poster.map { ImageContainer(image: $0, animation: .poster) }
+    }
+
+    func storePoster(from container: ImageContainer) throws {
+        try Task.checkCancellation()
+        if let image, case .poster = container.animation {
+            image.insert(container.image)
+            try Task.checkCancellation()
         }
     }
 }
@@ -362,8 +277,7 @@ private struct NetworkImageLoadWorkIdentity: Hashable, Sendable {
 
 struct DecodeWorkIdentity: Hashable, Sendable {
     let encodedData: EncodedDataWorkIdentity
-    let pixelTarget: PixelSize?
-    let displayScale: CGFloat
+    let geometry: DecodeGeometry
 }
 
 private struct ProcessWorkIdentity: Hashable, Sendable {

@@ -9,7 +9,7 @@
 /// A cold, type-erased network operation prepared by a client.
 ///
 /// Creating this value must not start response work. Iris invokes the
-/// operation only after the request enters its pipeline-owned coalescer.
+/// operation when its pipeline starts a new active network resource.
 public struct NetworkRequest: Sendable {
     public let identity: Identity
     private let operation: @Sendable () async throws -> NetworkResponse
@@ -22,6 +22,7 @@ public struct NetworkRequest: Sendable {
         self.operation = operation
     }
 
+    @concurrent
     func response() async throws -> NetworkResponse {
         try await operation()
     }

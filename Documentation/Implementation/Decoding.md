@@ -39,33 +39,9 @@ Pipeline 初始化时取得完整、有序的 Decoder 数组。自定义数组�
 
 ## Decode Work
 
-Network 或 Data Cache 命中都会交付：
+网络请求在取得字节前就登记解码需求。每个活跃资源内按 `pixelTarget` 和 `displayScale` 区分解码工作，同一 Pipeline 的 decoder 链固定。只要还有一个尺寸正在等待或解码，晚到的其他尺寸就能使用本次下载的 `EncodedImageData`。已完成的尺寸再次被请求时会重新解码。
 
-```swift
-struct EncodedImageData: Sendable {
-    let data: Data
-    let workIdentity: EncodedDataWorkIdentity
-}
-```
-
-Pipeline 使用独立 Decode Coalescer：
-
-```text
-DecodeWorkIdentity
-= EncodedDataWorkIdentity
-+ pixelTarget
-+ displayScale
-```
-
-- encoded identity 是一次不可持久化的 bytes snapshot 证明；
-- URL、Data Cache Key 或 Data 哈希不能替代它；
-- pixelTarget 与 displayScale 均参与严格相等性，`nil pixelTarget @2x` 与 `nil pixelTarget @3x` 不合并；
-- Decoder 链不重复进入 Key，因为每个 Pipeline 拥有独立 Coalescer，且链在初始化后不变；
-- Work Identity 不是最终 Image Cache Key；跨 Pipeline 的最终结果兼容性由 Image Cache endpoint 与 backing logical keyspace 边界承担。
-
-公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Client Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 pixel target 或 display scale 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
-
-Network 与 Data Cache 在 Decode Coalescer 汇流：一次共享 Network Work 只创建一个 snapshot identity；Data Store 的每次独立命中创建新的 identity，而同一 Cache-only Work 的 Consumer 共享它。Decode Coalescer 自身仍只保存进行中的 Execution。
+磁盘路径由完整 Cache-only Load 共享一次读取与解码。每次独立读取都有独立的快照身份。两条路径使用相同的有序 Decoder fallback。后续 Process 用快照身份、尺寸、倍率和有序 Processor identifiers 合并整条加工链。
 
 ## 默认 ImageDecoder
 

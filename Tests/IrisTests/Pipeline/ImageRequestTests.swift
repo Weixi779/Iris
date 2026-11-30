@@ -93,39 +93,34 @@ struct ImageRequestTests {
 
         let identity = DecodeWorkIdentity(
             encodedData: encodedData,
-            pixelTarget: base.pixelTarget,
-            displayScale: base.displayScale,
+            geometry: DecodeGeometry(base),
         )
         #expect(
             identity
                 == DecodeWorkIdentity(
                     encodedData: encodedData,
-                    pixelTarget: same.pixelTarget,
-                    displayScale: same.displayScale,
+                    geometry: DecodeGeometry(same),
                 ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: encodedData,
-                    pixelTarget: differentTarget.pixelTarget,
-                    displayScale: differentTarget.displayScale,
+                    geometry: DecodeGeometry(differentTarget),
                 ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: encodedData,
-                    pixelTarget: differentScale.pixelTarget,
-                    displayScale: differentScale.displayScale,
+                    geometry: DecodeGeometry(differentScale),
                 ),
         )
         #expect(
             identity
                 != DecodeWorkIdentity(
                     encodedData: EncodedDataWorkIdentity(),
-                    pixelTarget: base.pixelTarget,
-                    displayScale: base.displayScale,
+                    geometry: DecodeGeometry(base),
                 ),
         )
     }
