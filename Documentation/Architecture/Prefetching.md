@@ -12,7 +12,7 @@ let results = try await task.value
 
 ## 行为
 
-- 复用 `image(for:)`，因此缓存查询、Provider preparation、网络、解码、加工、回写与错误降级完全走现有链路。想预热后续可见图片，应传入同样的 pixel target、display scale 和 Processor 数组。
+- 复用 `image(for:)`，因此缓存查询、Client preparation、网络、解码、加工、回写与错误降级完全走现有链路。想预热后续可见图片，应传入同样的 pixel target、display scale 和 Processor 数组。
 - 每批按完整 Request 去重，不只按 URL 去重；结果保留首次出现顺序。不同 batch 由现有 KeyedTaskCoalescer 合并兼容的进行中工作。
 - 默认最多同时加载 2 个不同请求；上限必须大于零。每完成一个才启动下一个，限制覆盖完整 Load，不只限制网络。多个批次各自拥有上限，不构成 Pipeline 全局调度器。
 - 使用结构化 TaskGroup，不创建脱离批次生命周期的额外下载队列。子任务以 utility 作为启动优先级提示，不承诺严格后台调度或运行中的动态优先级提升。
@@ -23,7 +23,7 @@ let results = try await task.value
 
 调用方 Task 取消后，批次停止调度剩余请求，取消在途子任务，并抛出 `CancellationError`。每个子任务只退出自己的 Pipeline Consumer；共享工作的其他可见请求继续。只有最后一个 Consumer 离开，底层共享任务才收到取消。
 
-批次等待子任务退出，但不承诺同步像素工作或不响应取消的自定义 Provider 立即中断。已完成的缓存写入不回滚。某张图片自身抛出取消、但调用方批次没有取消时，该错误作为这张图片的失败结果返回。
+批次等待子任务退出，但不承诺同步像素工作或不响应取消的自定义 Client 立即中断。已完成的缓存写入不回滚。某张图片自身抛出取消、但调用方批次没有取消时，该错误作为这张图片的失败结果返回。
 
 ## 验收
 

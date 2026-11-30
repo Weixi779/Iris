@@ -70,7 +70,7 @@ dependencies: [
 import Foundation
 import Iris
 
-let pipeline = ImagePipeline(networkProvider: IrisNetworkProvider())
+let pipeline = ImagePipeline(networkClient: URLSessionClient())
 
 func loadImage(at url: URL) async throws -> ImageContainer {
     try await pipeline.image(for: ImageRequest(url: url))
@@ -92,7 +92,7 @@ import IrisPresentation
 import SwiftUI
 
 private let imagePipeline = ImagePipeline(
-    networkProvider: IrisNetworkProvider()
+    networkClient: URLSessionClient()
 )
 
 struct RemoteCover: View {
@@ -152,7 +152,7 @@ let caches = try await DefaultImageCaches(
     )
 )
 let pipeline = ImagePipeline(
-    networkProvider: IrisNetworkProvider(),
+    networkClient: URLSessionClient(),
     imageCache: caches.imageCache,
     dataCache: caches.dataCache
 )

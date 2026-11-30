@@ -15,9 +15,9 @@ import Foundation
 ///
 /// This facade and its backing logical keyspace form one final-result
 /// compatibility domain. Equal keys must identify interchangeable final images
-/// across decoder, processing, provider, account, and resource scopes. Separate
+/// across decoder, processing, client, account, and resource scopes. Separate
 /// `ImageCache` instances do not isolate equal physical keys in a shared store.
-/// The Pipeline may query this cache before its network provider prepares
+/// The Pipeline may query this cache before its network client prepares
 /// authentication or request headers.
 /// Import `IrisCache` to construct the default key-provider/store-backed facade.
 public final class ImageCache: Sendable {

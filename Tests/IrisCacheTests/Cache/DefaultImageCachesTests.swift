@@ -99,11 +99,11 @@ struct DefaultImageCachesTests {
             disk: .init(directory: directory),
             onDiskInitializationFailure: failures.record,
         )
-        let provider = DefaultCachesProvider(
+        let client = DefaultCachesClient(
             data: try TestImageFactory.encodedImage(width: 8, height: 8),
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             imageCache: caches.imageCache,
             dataCache: caches.dataCache,
         )
@@ -113,7 +113,7 @@ struct DefaultImageCachesTests {
         let second = try await pipeline.image(for: request)
 
         #expect(first.image === second.image)
-        #expect(await provider.requestCount == 1)
+        #expect(await client.requestCount == 1)
         #expect(failures.count == 1)
         #expect(caches.dataCache == nil)
         #expect(await caches.diskUsage == nil)
@@ -135,15 +135,15 @@ struct DefaultImageCachesTests {
         #expect(try await disk.value(for: request.url) == data)
         let differentURL = URL(string: "https://example.test/persistent?quality=90")!
         #expect(try await disk.value(for: differentURL) == nil)
-        let provider = DefaultCachesProvider(data: nil)
+        let client = DefaultCachesClient(data: nil)
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             imageCache: caches.imageCache,
             dataCache: disk,
         )
 
         _ = try await pipeline.image(for: request)
-        #expect(await provider.requestCount == 0)
+        #expect(await client.requestCount == 0)
         #expect(caches.imageCache.value(for: request) != nil)
 
         try await caches.removeAll()
@@ -259,18 +259,18 @@ private func temporaryDirectory() throws -> URL {
 
 private func populateFromNetwork(directory: URL, request: ImageRequest, data: Data) async throws {
     let caches = try await DefaultImageCaches(disk: .init(directory: directory))
-    let provider = DefaultCachesProvider(data: data)
+    let client = DefaultCachesClient(data: data)
     let pipeline = ImagePipeline(
-        networkProvider: provider,
+        networkClient: client,
         imageCache: caches.imageCache,
         dataCache: caches.dataCache,
     )
     _ = try await pipeline.image(for: request)
-    #expect(await provider.requestCount == 1)
+    #expect(await client.requestCount == 1)
     #expect(caches.dataCache != nil)
 }
 
-private actor DefaultCachesProvider: ImageNetworkProvider {
+private actor DefaultCachesClient: NetworkClient {
     enum Failure: Error { case unexpectedNetworkRequest }
 
     let data: Data?
@@ -278,11 +278,11 @@ private actor DefaultCachesProvider: ImageNetworkProvider {
 
     init(data: Data?) { self.data = data }
 
-    func request(for url: URL) async throws -> ImageNetworkRequest {
+    func request(for url: URL) async throws -> NetworkRequest {
         requestCount += 1
         guard let data else { throw Failure.unexpectedNetworkRequest }
-        return ImageNetworkRequest(identity: ImageNetworkRequestIdentity(url)) {
-            ImageNetworkResponse(data: data, urlResponse: nil)
+        return NetworkRequest(identity: NetworkRequest.Identity(url)) {
+            NetworkResponse(data: data, urlResponse: nil)
         }
     }
 }

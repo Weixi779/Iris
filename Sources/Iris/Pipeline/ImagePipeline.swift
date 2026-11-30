@@ -11,7 +11,7 @@ import Foundation
 
 /// Coordinates cache, network, decoding and processing through an immutable configuration.
 public final class ImagePipeline: Sendable {
-    private let networkProvider: any ImageNetworkProvider
+    private let networkClient: any NetworkClient
     private let decoders: [any ImageDecoding]
     private let imageCache: ImageCache?
     private let dataCache: ImageDataCache?
@@ -25,7 +25,7 @@ public final class ImagePipeline: Sendable {
         ImageContainer,
     >()
     private let networkCoalescer = KeyedTaskCoalescer<
-        ImageNetworkRequestIdentity,
+        NetworkRequest.Identity,
         EncodedImageData,
     >()
     private let decodeCoalescer = KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>()
@@ -38,10 +38,10 @@ public final class ImagePipeline: Sendable {
     ///
     /// Supplying `imageCache` declares its final-result compatibility domain
     /// compatible with this decoder chain, result-affecting processing, and the
-    /// provider/account/resource scope represented by `networkProvider` for
+    /// client/account/resource scope represented by `networkClient` for
     /// equal image keys. Supplying `dataCache` likewise declares that its
-    /// encoded-resource domain is compatible with `networkProvider` for equal
-    /// data keys. Both caches can be queried before the Provider prepares
+    /// encoded-resource domain is compatible with `networkClient` for equal
+    /// data keys. Both caches can be queried before the Client prepares
     /// authentication or request headers. Incompatible scopes require stable
     /// namespaced keys or distinct physical stores or keyspaces; separate
     /// endpoint instances are not enough.
@@ -53,13 +53,13 @@ public final class ImagePipeline: Sendable {
     /// concurrently, and should return promptly. Cancellation, decoding and
     /// processing errors remain terminal. Direct cache operations still throw.
     public init(
-        networkProvider: any ImageNetworkProvider,
+        networkClient: any NetworkClient,
         decoders: [any ImageDecoding] = [ImageDecoder()],
         imageCache: ImageCache? = nil,
         dataCache: ImageDataCache? = nil,
         onDataCacheFailure: (@Sendable (ImageDataCacheFailure) -> Void)? = nil,
     ) {
-        self.networkProvider = networkProvider
+        self.networkClient = networkClient
         self.decoders = decoders
         self.imageCache = imageCache
         self.dataCache = dataCache
@@ -105,7 +105,7 @@ public final class ImagePipeline: Sendable {
             }
 
             try Task.checkCancellation()
-            let networkRequest = try await networkProvider.request(
+            let networkRequest = try await networkClient.request(
                 for: request.url,
             )
             try Task.checkCancellation()
@@ -240,7 +240,7 @@ public final class ImagePipeline: Sendable {
     }
 
     private func loadEncodedData(
-        using request: ImageNetworkRequest,
+        using request: NetworkRequest,
     ) async throws -> EncodedImageData {
         try Task.checkCancellation()
 
@@ -338,7 +338,7 @@ private enum CacheLookup<Output: Sendable>: Sendable {
     case miss
 }
 
-/// Identifies one complete Cache-only load before Provider preparation.
+/// Identifies one complete Cache-only load before Client preparation.
 private struct CachedImageLoadWorkIdentity: Hashable, Sendable {
     let dataCache: ImageDataCacheAccessIdentity
     let imageCache: ImageCacheAccessIdentity?
@@ -352,7 +352,7 @@ private struct CachedImageLoadWorkIdentity: Hashable, Sendable {
 /// Cache access identities constrain result sharing and write side effects,
 /// but never authorize two network operations to merge.
 private struct NetworkImageLoadWorkIdentity: Hashable, Sendable {
-    let networkRequestIdentity: ImageNetworkRequestIdentity
+    let networkRequestIdentity: NetworkRequest.Identity
     let dataCache: ImageDataCacheAccessIdentity?
     let imageCache: ImageCacheAccessIdentity?
     let pixelTarget: PixelSize?

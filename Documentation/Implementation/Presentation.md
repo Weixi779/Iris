@@ -238,7 +238,7 @@ new request
 - UIKit 可通过再次 `setImage` 重试失败的同一 Request；SwiftUI 在同一 task scope 重新 appear 时重试已失败/取消的 execution，持续可见时的显式刷新由请求先变为 `nil` 再恢复完成；
 - `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task 并失效 Token，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
 - `reset()` / `setImage(nil)` 取消 execution、reset Renderer，并清除 requested Identity、错误与当前图片；animated Renderer 同步停止并释放自己的 Player；
-- Pipeline 在 Host 生命周期内不变；Provider 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
+- Pipeline 在 Host 生命周期内不变；Client 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
 - 新结果展示前已 reset 旧 Renderer；结果回调仍需检查 exact Token，避免旧 Renderer 或旧 Load 覆盖当前状态；animated Renderer 内部另用 Player Token 拒绝迟到帧；
 - 单个 UI Consumer 取消只取消自己的 Pipeline 等待，Pipeline 仍按 KeyedTaskCoalescer 合同保护其他 Consumer；
 - `IrisPresentation` 不把请求失败伪装成 poster，也不在失败后自行 Retry。

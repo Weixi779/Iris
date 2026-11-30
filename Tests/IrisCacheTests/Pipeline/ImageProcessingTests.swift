@@ -33,8 +33,8 @@ struct ImageProcessingTests {
         animation = try #require(NSImage(data: TestImageFactory.animatedGIF()))
         #endif
         let processor = ImageProcessor(identifier: "test.dynamic-output") { _ in animation }
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4))
-        let pipeline = ImagePipeline(networkProvider: provider)
+        let client = FeatureClient(data: try TestImageFactory.encodedImage(width: 8, height: 4))
+        let pipeline = ImagePipeline(networkClient: client)
         await #expect {
             _ = try await pipeline.image(for: featureRequest("dynamic-output", processors: [processor]))
         } throws: {
@@ -46,7 +46,7 @@ struct ImageProcessingTests {
     @Test("A processor's cancellation remains cancellation rather than a processing failure")
     func processorCancellation() async throws {
         let processor = ImageProcessor(identifier: "test.cancellation") { _ in throw CancellationError() }
-        let pipeline = ImagePipeline(networkProvider: FeatureProvider(
+        let pipeline = ImagePipeline(networkClient: FeatureClient(
             data: try TestImageFactory.encodedImage(width: 8, height: 4),
         ))
         await #expect(throws: CancellationError.self) {
@@ -73,8 +73,8 @@ struct ImageProcessingTests {
             },
         ]
         let caches = try await DefaultImageCaches()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4))
-        let pipeline = ImagePipeline(networkProvider: provider, imageCache: caches.imageCache)
+        let client = FeatureClient(data: try TestImageFactory.encodedImage(width: 8, height: 4))
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
         let request = try ImageRequest(
             url: featureRequest("ordered").url,
             pixelTarget: PixelSize(width: 4, height: 4),
@@ -85,7 +85,7 @@ struct ImageProcessingTests {
         #expect(try await pipeline.image(for: request).image === final)
         #expect(try await pipeline.image(for: request).image === final)
         #expect(await calls.names == ["first", "second"])
-        #expect(await provider.started.names.count == 1)
+        #expect(await client.started.names.count == 1)
     }
 
     @Test("Processor order and identity separate memory results while preserving original data")
@@ -99,8 +99,8 @@ struct ImageProcessingTests {
         let imageCache = ImageCache(store: imageStore)
         let dataCache = ImageDataCache(store: TestImageDataStore<String>())
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
-        let provider = FeatureProvider(data: data)
-        let pipeline = ImagePipeline(networkProvider: provider, imageCache: imageCache, dataCache: dataCache)
+        let client = FeatureClient(data: data)
+        let pipeline = ImagePipeline(networkClient: client, imageCache: imageCache, dataCache: dataCache)
         let original = featureRequest("variants")
         let requests = [original, featureRequest("variants", processors: [first]),
                         featureRequest("variants", processors: [second]),
@@ -112,7 +112,7 @@ struct ImageProcessingTests {
         #expect(imageStore.keys.count == requests.count)
         #expect(imageCache.value(for: requests[3]) === secondImage)
         #expect(imageCache.value(for: requests[4]) === firstImage)
-        #expect(await provider.started.names.count == 1)
+        #expect(await client.started.names.count == 1)
         #expect(try await dataCache.value(for: original.url) == data)
         #expect(Set(requests).count == requests.count)
         #expect(first == ImageProcessor(identifier: "a") { _ in firstImage })
@@ -129,8 +129,8 @@ struct ImageProcessingTests {
         let caches = try await DefaultImageCaches()
         let disk = ImageDataCache(store: TestImageDataStore<String>())
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
-        let provider = FeatureProvider(data: data)
-        let pipeline = ImagePipeline(networkProvider: provider, imageCache: caches.imageCache, dataCache: disk)
+        let client = FeatureClient(data: data)
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache, dataCache: disk)
         let request = featureRequest("failure", processors: [failing, skipped])
 
         await #expect {
@@ -142,7 +142,7 @@ struct ImageProcessingTests {
         #expect(caches.imageCache.value(for: request) == nil)
         #expect(try await disk.value(for: request.url) == data)
         _ = try await pipeline.image(for: featureRequest("failure"))
-        #expect(await provider.started.names.count == 1)
+        #expect(await client.started.names.count == 1)
         #expect(await calls.names.isEmpty)
     }
 
@@ -150,8 +150,8 @@ struct ImageProcessingTests {
     func animationContract() async throws {
         let calls = FeatureCalls()
         let disk = ImageDataCache(store: TestImageDataStore<String>())
-        let provider = FeatureProvider(data: try TestImageFactory.animatedGIF())
-        let pipeline = ImagePipeline(networkProvider: provider, dataCache: disk)
+        let client = FeatureClient(data: try TestImageFactory.animatedGIF())
+        let pipeline = ImagePipeline(networkClient: client, dataCache: disk)
         let processor = ImageProcessor(identifier: "test.animation") { image in
             await calls.record("unexpected")
             return image
@@ -163,7 +163,7 @@ struct ImageProcessingTests {
         }
         let original = try await pipeline.image(for: featureRequest("animation"))
         if case .animated = original.animation {} else { Issue.record("Animation was flattened") }
-        #expect(await provider.started.names.count == 1)
+        #expect(await client.started.names.count == 1)
         #expect(await calls.names.isEmpty)
     }
 
@@ -172,19 +172,19 @@ struct ImageProcessingTests {
         let release = TestGate()
         let compared = TestGate()
         let calls = FeatureCalls()
-        let provider = FeatureProvider(
+        let client = FeatureClient(
             data: try TestImageFactory.encodedImage(width: 8, height: 4),
             release: release,
             compared: compared,
         )
-        let pipeline = ImagePipeline(networkProvider: provider)
+        let pipeline = ImagePipeline(networkClient: client)
         let processor = ImageProcessor(identifier: "test.shared") { image in
             await calls.record("process")
             return image
         }
         let request = featureRequest("shared", processors: [processor])
         let first = Task { try await pipeline.image(for: request) }
-        await provider.started.wait(for: 1)
+        await client.started.wait(for: 1)
         let second = Task { try await pipeline.image(for: request) }
         await compared.wait()
         await release.open()
@@ -193,15 +193,15 @@ struct ImageProcessingTests {
 
         #expect(a.image === b.image)
         #expect(await calls.names == ["process"])
-        #expect(await provider.started.names.count == 1)
+        #expect(await client.started.names.count == 1)
     }
 
     @Test("Different processing chains are never merged when caching is disabled")
     func differentChainsDoNotCoalesce() async throws {
         let calls = FeatureCalls()
         let release = TestGate()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4))
-        let pipeline = ImagePipeline(networkProvider: provider)
+        let client = FeatureClient(data: try TestImageFactory.encodedImage(width: 8, height: 4))
+        let pipeline = ImagePipeline(networkClient: client)
         let first = ImageProcessor(identifier: "first") { image in
             await calls.record("first")
             await release.wait()
@@ -228,8 +228,8 @@ struct ImageProcessingTests {
         let finished = TestGate()
         let cancelled = TestGate()
         let caches = try await DefaultImageCaches()
-        let provider = FeatureProvider(data: try TestImageFactory.encodedImage(width: 8, height: 4))
-        let pipeline = ImagePipeline(networkProvider: provider, imageCache: caches.imageCache)
+        let client = FeatureClient(data: try TestImageFactory.encodedImage(width: 8, height: 4))
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
         let processor = ImageProcessor(identifier: "test.cancel") { image in
             await withTaskCancellationHandler {
                 await calls.record("entered")

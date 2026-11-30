@@ -28,10 +28,10 @@ struct RequestIdentityTests {
             URL(string: "https://cdn.example.com/image@400x400.png?quality=80"),
         )
 
-        #expect(ImageNetworkRequestIdentity(first) == ImageNetworkRequestIdentity(same))
-        #expect(ImageNetworkRequestIdentity(first) != ImageNetworkRequestIdentity(differentQuery))
+        #expect(NetworkRequest.Identity(first) == NetworkRequest.Identity(same))
+        #expect(NetworkRequest.Identity(first) != NetworkRequest.Identity(differentQuery))
         #expect(
-            ImageNetworkRequestIdentity(first) != ImageNetworkRequestIdentity(differentCDNPath),
+            NetworkRequest.Identity(first) != NetworkRequest.Identity(differentCDNPath),
         )
     }
 
@@ -45,24 +45,24 @@ struct RequestIdentityTests {
         }
 
         #expect(
-            ImageNetworkRequestIdentity(FirstKey(rawValue: 7))
-                == ImageNetworkRequestIdentity(FirstKey(rawValue: 7)),
+            NetworkRequest.Identity(FirstKey(rawValue: 7))
+                == NetworkRequest.Identity(FirstKey(rawValue: 7)),
         )
         #expect(
-            ImageNetworkRequestIdentity(FirstKey(rawValue: 7))
-                != ImageNetworkRequestIdentity(FirstKey(rawValue: 8)),
+            NetworkRequest.Identity(FirstKey(rawValue: 7))
+                != NetworkRequest.Identity(FirstKey(rawValue: 8)),
         )
         #expect(
-            ImageNetworkRequestIdentity(FirstKey(rawValue: 7))
-                != ImageNetworkRequestIdentity(SecondKey(rawValue: 7)),
+            NetworkRequest.Identity(FirstKey(rawValue: 7))
+                != NetworkRequest.Identity(SecondKey(rawValue: 7)),
         )
     }
 
     @Test("Unique identities are stable when copied and distinct across calls")
     func uniqueIdentitySemantics() {
-        let first = ImageNetworkRequestIdentity.unique()
+        let first = NetworkRequest.Identity.unique()
         let copy = first
-        let second = ImageNetworkRequestIdentity.unique()
+        let second = NetworkRequest.Identity.unique()
 
         #expect(first == copy)
         #expect(first != second)

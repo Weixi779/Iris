@@ -29,7 +29,7 @@ actor FeatureCalls {
     }
 }
 
-actor FeatureProvider: ImageNetworkProvider {
+actor FeatureClient: NetworkClient {
     let data: Data
     let failures: Set<URL>
     let release: TestGate?
@@ -46,12 +46,12 @@ actor FeatureProvider: ImageNetworkProvider {
         self.compared = compared
     }
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        let identity = ImageNetworkRequestIdentity(FeatureNetworkIdentity(url: url, compared: compared))
-        return ImageNetworkRequest(identity: identity) { try await self.response(for: url) }
+    func request(for url: URL) -> NetworkRequest {
+        let identity = NetworkRequest.Identity(FeatureNetworkIdentity(url: url, compared: compared))
+        return NetworkRequest(identity: identity) { try await self.response(for: url) }
     }
 
-    private func response(for url: URL) async throws -> ImageNetworkResponse {
+    private func response(for url: URL) async throws -> NetworkResponse {
         active += 1
         peakActive = max(peakActive, active)
         defer { active -= 1 }
@@ -63,7 +63,7 @@ actor FeatureProvider: ImageNetworkProvider {
             Task { await self.cancelled.open() }
         }
         if failures.contains(url) { throw FeatureFailure.expected }
-        return ImageNetworkResponse(data: data, urlResponse: nil)
+        return NetworkResponse(data: data, urlResponse: nil)
     }
 }
 

@@ -17,7 +17,7 @@ import Testing
 struct NetworkImageRequestResolutionTests {
     @Test("Changing processors changes presentation identity and explicit requests retain the chain")
     func processorIdentity() throws {
-        let pipeline = ImagePipeline(networkProvider: IrisNetworkProvider())
+        let pipeline = ImagePipeline(networkClient: URLSessionClient())
         let url = try #require(URL(string: "https://example.test/processed.png"))
         let first = ImageProcessor(identifier: "test.first") { $0 }
         let second = ImageProcessor(identifier: "test.second") { $0 }

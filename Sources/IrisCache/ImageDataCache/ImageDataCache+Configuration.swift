@@ -12,7 +12,7 @@ import Iris
 public extension ImageDataCache {
     /// Creates a cache in the backing store's encoded-resource compatibility domain.
     ///
-    /// When provider scopes can return different bytes for the same input,
+    /// When client scopes can return different bytes for the same input,
     /// `keyProvider` must add a stable scope namespace or use a distinct store.
     convenience init<Key, KeyProvider, Store>(
         keyProvider: KeyProvider,
@@ -33,7 +33,7 @@ public extension ImageDataCache {
     /// Creates a cache keyed by the complete URL string.
     ///
     /// Use this convenience only when the URL fully identifies the encoded
-    /// resource within a dedicated or otherwise compatible provider keyspace.
+    /// resource within a dedicated or otherwise compatible client keyspace.
     convenience init<Store>(
         store: Store,
     ) where Store: ImageDataStoring<String> {

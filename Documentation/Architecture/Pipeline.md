@@ -27,7 +27,7 @@ public struct ImageRequest: Hashable, Sendable {
 
 public final class ImagePipeline: Sendable {
     public init(
-        networkProvider: any ImageNetworkProvider,
+        networkClient: any NetworkClient,
         decoders: [any ImageDecoding] = [ImageDecoder()],
         imageCache: ImageCache? = nil,
         dataCache: ImageDataCache? = nil,
@@ -55,13 +55,13 @@ SwiftUI/UIKit URL convenience 保存 URL 与 point target 意图，并在具体�
 
 ```text
 ImagePipeline
-├── ImageNetworkProvider
+├── NetworkClient
 ├── immutable ordered [any ImageDecoding]
 ├── ImageCache?
 ├── ImageDataCache?
 ├── KeyedTaskCoalescer<CachedImageLoadWorkIdentity, CacheLookup<ImageContainer>>
 ├── KeyedTaskCoalescer<NetworkImageLoadWorkIdentity, ImageContainer>
-├── KeyedTaskCoalescer<ImageNetworkRequestIdentity, EncodedImageData>
+├── KeyedTaskCoalescer<NetworkRequest.Identity, EncodedImageData>
 ├── KeyedTaskCoalescer<DecodeWorkIdentity, ImageContainer>
 └── KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>
 ```
@@ -70,9 +70,9 @@ Pipeline 使用引用语义，但不是 Actor。五个 KeyedTaskCoalescer Actor 
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 拥有的、可选且配置完成的 `final class` facade。Pipeline 只依赖它们的 request-facing 语义与 package-only access snapshot；Key Provider、Store 合同、configured endpoint construction、状态、算法和 I/O 属于 `IrisCache`。Pipeline 不导入 `IrisCache`，也不拆解 Store 层级或热改 Cache 配置。
 
-一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、有序 Processor 以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Provider 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
+一个 Image Cache endpoint 与其 backing logical keyspace 是一个 final-result compatibility domain。相同 Image Key 必须在 Decoder、配置、有序 Processor 以及 Client / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 在 Client 准备 Token、Header 或认证上下文之前查询 Image Cache；若同一 URL 在不同 scope 下可能产生不同最终图片，组合者必须使用稳定 scope-namespaced Resource Key 或独立物理 Store/keyspace。不同 endpoint 本身只隔离 Work Identity，不能隔离共享 Store 中的相同物理 Key；共享 configured Store 的 Pipeline 也共享 `removeAll` 的 bulk-clear domain。
 
-一个 Data Cache endpoint 与其 backing logical keyspace 是一个 encoded-resource compatibility domain。Pipeline 在调用 Provider 准备 Token、Header 或认证上下文之前查询它；共享 endpoint 或物理 keyspace 即表示相同 Data Key 对相关 Provider 与账号 scope 都能安全复用。若同一 URL 可能因 scope 不同而返回不同 bytes，组合者必须使用稳定 namespaced Data Key 或不同 Store。
+一个 Data Cache endpoint 与其 backing logical keyspace 是一个 encoded-resource compatibility domain。Pipeline 在调用 Client 准备 Token、Header 或认证上下文之前查询它；共享 endpoint 或物理 keyspace 即表示相同 Data Key 对相关 Client 与账号 scope 都能安全复用。若同一 URL 可能因 scope 不同而返回不同 bytes，组合者必须使用稳定 namespaced Data Key 或不同 Store。
 
 Decoder 数组是完整配置：传入自定义数组时不隐式追加默认 Decoder；数组顺序就是 fallback 顺序；实例在 Pipeline 生命周期内不可热换，并可能被并发调用。
 
@@ -92,7 +92,7 @@ image(for: ImageRequest)
     → Data Store lookup
     → hit: create one EncodedDataWorkIdentity → Decode Coalescer → Process if requested
     → miss: finish Cache-only Work
-→ per-Consumer provider.request(for: url)
+→ per-Consumer client.request(for: url)
 → Network-capable Image Load Coalescer
   → Image Cache recheck
   → Network Coalescer → cold request operation
@@ -104,7 +104,7 @@ image(for: ImageRequest)
 → ImageContainer
 ```
 
-每个公开 Load 最多让 Image Key Provider 在 fast lookup 前生成一次 Key；只有 Image miss 后才让 Data Key Provider 最多生成一次 Key。两类 access snapshot 各自在后续 Work 内重查、读写和 Work Identity 中复用。Cache-only 命中发生在 Provider preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Provider 生成的 Network Identity 能重新授权网络合并。
+每个公开 Load 最多让 Image Key Provider 在 fast lookup 前生成一次 Key；只有 Image miss 后才让 Data Key Provider 最多生成一次 Key。两类 access snapshot 各自在后续 Work 内重查、读写和 Work Identity 中复用。Cache-only 命中发生在 Client preparation 之前；Data miss 后共享的 Cache-only Work 先结束，每个 Consumer 再独立准备 Network Request，只有 Client 生成的 Network Identity 能重新授权网络合并。
 
 一次物理 Network Work 只创建一个 `EncodedDataWorkIdentity`，并把 Data 与 token 作为同一终值交给全部 Consumer。Data Store 的每次独立读取在命中后创建新 token；持久 Cache Key 本身不能伪造 encoded snapshot 相等。
 
@@ -117,15 +117,15 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 ## 合并语义
 
 - Cached Image Load 根据 Data Cache access、可选 Image Cache access、pixel target、display scale 与有序 Processor identities 合并完整 Cache-only read → Decode → Process；
-- Network-capable Image Load 根据 Provider 的 `ImageNetworkRequestIdentity`、可选 Cache access、pixel target、display scale 与有序 Processor identities 合并回源链路；
-- Network 只根据 `ImageNetworkRequestIdentity` 合并；pixel target 与 displayScale 不参与网络身份；
+- Network-capable Image Load 根据 Client 的 `NetworkRequest.Identity`、可选 Cache access、pixel target、display scale 与有序 Processor identities 合并回源链路；
+- Network 只根据 `NetworkRequest.Identity` 合并；pixel target 与 displayScale 不参与网络身份；
 - Decode 根据 encoded snapshot、pixel target 与 displayScale 合并；URL 不重复进入 Decode Key；
 - Process 根据 Decode Work Identity 与有序 Processor identities 合并整条加工链，不共享部分前缀；
 - Cache Key 只定位持久/驻留值，Cache access identity 只限制完整 Load 合并；两者都不能单独授权 Network 或 Decode 合并；
 - 同一 URL 的不同 pixel target/scale 可以共享网络 Data，但必须独立 Decode；
 - 相同像素边界但不同 displayScale 仍可能产生不同逻辑图片，不能合并；
 - Decoder 配置不进入每个 Decode Key，因为每个 Pipeline 拥有独立 Decode Coalescer，且配置不可变；
-- Provider preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
+- Client preparation 发生在 Cache-only miss 之后、Network-capable Work 合并之前；只有取得安全 Network Identity 后才能判断回源等价；
 - 未配置 Cache 时不创建空 Cache access 或 Cached Image Load，Network-capable Identity 自然退化为 Network Identity + pixel target + display scale + Processor identities；
 - Work 完成即移除 Execution，顺序调用会重新执行，Pipeline 不把 KeyedTaskCoalescer 当缓存。
 
@@ -149,9 +149,9 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 
 ## 验证
 
-- Image Cache fast hit 不访问 Data Store、Provider 或 Decoder，并重建 `.poster`；
+- Image Cache fast hit 不访问 Data Store、Client 或 Decoder，并重建 `.poster`；
 - 相同 Cache-only Identity 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
-- Data miss 后每个 Consumer 独立准备 Provider Request，相同 Network-capable Identity 再合并回源链路；
+- Data miss 后每个 Consumer 独立准备 Client Request，相同 Network-capable Identity 再合并回源链路；
 - 相同 Network Identity、不同 pixelTarget/displayScale 的 Network 共享、Decode 分流与取消隔离；
 - Data lookup/insert 的普通错误报告后降级：读取失败回源，写入失败仍交付已解码结果；取消不降级，Network decode 失败不回写；
 - `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
@@ -160,4 +160,4 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 - UI 环境 scale 改变时重新解析 Request，并以新的 pixel target 与 display scale 发起 Load；
 - ordered fallback、claimed failure 和 unsupported format；
 - Cached Load、Network-capable Load、Network 与 Decode 的单 Consumer/最后 Consumer 取消；
-- KeyedTaskCoalescer、Store 合同、默认 Provider 与 ImageIO 原有单元测试。
+- KeyedTaskCoalescer、Store 合同、默认 Client 与 ImageIO 原有单元测试。

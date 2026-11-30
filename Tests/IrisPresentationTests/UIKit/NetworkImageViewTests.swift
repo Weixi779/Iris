@@ -22,11 +22,11 @@ struct NetworkImageViewTests {
         let expectedImage = try TestImageFactory.platformImage(width: 2, height: 1)
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(
                         image: expectedImage,
@@ -45,18 +45,18 @@ struct NetworkImageViewTests {
         let rendered = await renderer.nextDisplay()
 
         #expect(rendered.image === expectedImage)
-        #expect(await provider.requestCount == 1)
+        #expect(await client.requestCount == 1)
     }
 
     @Test("Equal loading requests remain idempotent")
     func equalLoadingRequestsDoNotRestart() async throws {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
                 ],
@@ -74,7 +74,7 @@ struct NetworkImageViewTests {
         await gate.succeed(with: Data([0x01]))
         _ = await renderer.nextDisplay()
 
-        #expect(await provider.requestCount == 1)
+        #expect(await client.requestCount == 1)
     }
 
     @Test("A replacement rejects the old request's late result")
@@ -83,7 +83,7 @@ struct NetworkImageViewTests {
         let secondImage = try TestImageFactory.platformImage(width: 2, height: 1)
         let firstGate = ResponseGate()
         let secondGate = ResponseGate()
-        let provider = RoutingPresentationProvider(
+        let client = RoutingPresentationClient(
             gates: [
                 TestURL.first: firstGate,
                 TestURL.second: secondGate,
@@ -92,7 +92,7 @@ struct NetworkImageViewTests {
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: firstImage, animation: .poster),
                     0x02: ImageContainer(image: secondImage, animation: .poster),
@@ -130,11 +130,11 @@ struct NetworkImageViewTests {
     func cancellationPermitsRestart() async throws {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
                 ],
@@ -158,7 +158,7 @@ struct NetworkImageViewTests {
         let rendered = await renderer.nextDisplay()
 
         #expect(rendered.image === image)
-        #expect(await provider.requestCount == 2)
+        #expect(await client.requestCount == 2)
     }
 
     @Test("The URL convenience resolves a point target from view traits")
@@ -166,13 +166,13 @@ struct NetworkImageViewTests {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let decoder = RecordingPresentationDecoder(
             container: ImageContainer(image: image, animation: .poster),
         )
         let renderer = RecordingImageViewRenderer()
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [decoder],
         )
         let view = NetworkImageView(pipeline: pipeline, renderer: renderer)
@@ -193,14 +193,14 @@ struct NetworkImageViewTests {
         #expect(input.displayScale == expectedScale)
     }
 
-    @Test("An invalid URL target clears presentation without touching the Provider")
+    @Test("An invalid URL target clears presentation without touching the Client")
     func invalidURLTargetDoesNotLoad() async throws {
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
-            pipeline: presentationPipeline(provider: provider, containers: [:]),
+            pipeline: presentationPipeline(client: client, containers: [:]),
             renderer: renderer,
         )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -209,7 +209,7 @@ struct NetworkImageViewTests {
         view.setImage(with: TestURL.first, target: .zero)
         await Task.yield()
 
-        #expect(await provider.requestCount == 0)
+        #expect(await client.requestCount == 0)
         #expect(renderer.resetCount == 1)
         #expect(renderer.displayedContainers.isEmpty)
     }
@@ -219,11 +219,11 @@ struct NetworkImageViewTests {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
                 ],
@@ -234,7 +234,7 @@ struct NetworkImageViewTests {
         view.setImage(with: TestURL.first)
         await Task.yield()
 
-        #expect(await provider.requestCount == 0)
+        #expect(await client.requestCount == 0)
         #expect(renderer.displayedImage == nil)
 
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -242,7 +242,7 @@ struct NetworkImageViewTests {
         let rendered = await renderer.nextDisplay()
 
         #expect(rendered.image === image)
-        #expect(await provider.requestCount == 1)
+        #expect(await client.requestCount == 1)
     }
 
     @Test("Detaching preserves a loaded image")
@@ -250,11 +250,11 @@ struct NetworkImageViewTests {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
                 ],
@@ -279,11 +279,11 @@ struct NetworkImageViewTests {
         let image = try TestImageFactory.platformImage()
         let gate = ResponseGate()
         await gate.succeed(with: Data([0x01]))
-        let provider = RoutingPresentationProvider(gates: [TestURL.first: gate])
+        let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let renderer = RecordingImageViewRenderer()
         let view = NetworkImageView(
             pipeline: presentationPipeline(
-                provider: provider,
+                client: client,
                 containers: [
                     0x01: ImageContainer(image: image, animation: .poster),
                 ],
@@ -304,11 +304,11 @@ struct NetworkImageViewTests {
     }
 
     private func presentationPipeline(
-        provider: some ImageNetworkProvider,
+        client: some NetworkClient,
         containers: [UInt8: ImageContainer],
     ) -> ImagePipeline {
         ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [BytePresentationDecoder(containers: containers)],
         )
     }
@@ -354,7 +354,7 @@ private final class RecordingImageViewRenderer: ImageViewRendering {
     }
 }
 
-private actor RoutingPresentationProvider: ImageNetworkProvider {
+private actor RoutingPresentationClient: NetworkClient {
     let gates: [URL: ResponseGate]
     private(set) var requestCount = 0
 
@@ -362,12 +362,12 @@ private actor RoutingPresentationProvider: ImageNetworkProvider {
         self.gates = gates
     }
 
-    func request(for url: URL) throws -> ImageNetworkRequest {
+    func request(for url: URL) throws -> NetworkRequest {
         requestCount += 1
         guard let gate = gates[url] else {
             throw PresentationTestError.missingResponse
         }
-        return ImageNetworkRequest(identity: .unique()) {
+        return NetworkRequest(identity: .unique()) {
             try await gate.response()
         }
     }
@@ -376,15 +376,15 @@ private actor RoutingPresentationProvider: ImageNetworkProvider {
 private actor ResponseGate {
     private var didStart = false
     private var didComplete = false
-    private var outcome: Result<ImageNetworkResponse, PresentationTestError>?
+    private var outcome: Result<NetworkResponse, PresentationTestError>?
     private var responseContinuation: CheckedContinuation<
-        Result<ImageNetworkResponse, PresentationTestError>,
+        Result<NetworkResponse, PresentationTestError>,
         Never,
     >?
     private var startContinuations: [CheckedContinuation<Void, Never>] = []
     private var completionContinuations: [CheckedContinuation<Void, Never>] = []
 
-    func response() async throws -> ImageNetworkResponse {
+    func response() async throws -> NetworkResponse {
         didStart = true
         let starts = startContinuations
         startContinuations.removeAll()
@@ -392,7 +392,7 @@ private actor ResponseGate {
             continuation.resume()
         }
 
-        let result: Result<ImageNetworkResponse, PresentationTestError>
+        let result: Result<NetworkResponse, PresentationTestError>
         if let outcome {
             result = outcome
         } else {
@@ -413,7 +413,7 @@ private actor ResponseGate {
     func succeed(with data: Data) {
         finish(
             with: .success(
-                ImageNetworkResponse(data: data, urlResponse: nil),
+                NetworkResponse(data: data, urlResponse: nil),
             ),
         )
     }
@@ -433,7 +433,7 @@ private actor ResponseGate {
     }
 
     private func finish(
-        with outcome: Result<ImageNetworkResponse, PresentationTestError>,
+        with outcome: Result<NetworkResponse, PresentationTestError>,
     ) {
         guard case nil = self.outcome else { return }
         self.outcome = outcome

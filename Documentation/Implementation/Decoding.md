@@ -63,7 +63,7 @@ DecodeWorkIdentity
 - Decoder 链不重复进入 Key，因为每个 Pipeline 拥有独立 Coalescer，且链在初始化后不变；
 - Work Identity 不是最终 Image Cache Key；跨 Pipeline 的最终结果兼容性由 Image Cache endpoint 与 backing logical keyspace 边界承担。
 
-公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Provider Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 pixel target 或 display scale 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
+公开 Load 先完成 Image Cache fast lookup；存在 Data Cache 时，`CachedImageLoadWorkIdentity` 合并 Cache-only read → Decode。完整 Cache-only miss 后，每个 Consumer 独立准备 Client Request，再由 `NetworkImageLoadWorkIdentity` 合并回源、Decode 与回写；不同 pixel target 或 display scale 仍能在内部共享 Network Work。`EncodedImageData` 只保存 Data 与 snapshot identity，不附着完成结果或临时图片缓存。
 
 Network 与 Data Cache 在 Decode Coalescer 汇流：一次共享 Network Work 只创建一个 snapshot identity；Data Store 的每次独立命中创建新的 identity，而同一 Cache-only Work 的 Consumer 共享它。Decode Coalescer 自身仍只保存进行中的 Execution。
 

@@ -15,7 +15,7 @@ import OSLog
 /// Keys preserve the complete resource URL. Memory keys also include the
 /// requested pixel target, display scale and ordered processor identifiers.
 /// Share this instance only across
-/// compatible providers and decoder configurations. Use separate instances and
+/// compatible clients and decoder configurations. Use separate instances and
 /// disk directories for incompatible accounts or resource scopes.
 public final class DefaultImageCaches: Sendable {
     public struct DiskConfiguration: Sendable {

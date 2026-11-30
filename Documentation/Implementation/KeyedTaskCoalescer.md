@@ -80,13 +80,13 @@ stream 正常完成时必定已经 yield 一个 Output，失败则 finish(throwi
 | --- | --- | --- |
 | cachedImageCoalescer | CachedImageLoadWorkIdentity | CacheLookup<ImageContainer> |
 | imageCoalescer | NetworkImageLoadWorkIdentity | ImageContainer |
-| networkCoalescer | ImageNetworkRequestIdentity | EncodedImageData |
+| networkCoalescer | NetworkRequest.Identity | EncodedImageData |
 | decodeCoalescer | DecodeWorkIdentity | ImageContainer |
 | processCoalescer | ProcessWorkIdentity | ImageContainer |
 
 各实例共享泛型实现，但不共享状态和领域规则；暂不建立独立 target。IrisCache、IrisPresentation 与 IrisAnimation 不直接操作协调器。
 
-两个外层 Load 的区别来自领域所有权：Cache-only miss 前还没有 Provider Identity，协调器不能猜测它和 Network-capable Load 等价。没有配置对应缓存时不创建空缓存工作。
+两个外层 Load 的区别来自领域所有权：Cache-only miss 前还没有 Client Identity，协调器不能猜测它和 Network-capable Load 等价。没有配置对应缓存时不创建空缓存工作。
 
 Network operation 在成功后创建一次 EncodedDataWorkIdentity，并把它与 bytes 一起交付；所有等待者收到同一个 encoded snapshot identity，才能继续共享 Decode。Data Store 每次独立读取创建新 snapshot identity，同一次外层缓存加载的调用者共享它。
 

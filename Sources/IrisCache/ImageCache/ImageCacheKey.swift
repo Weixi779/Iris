@@ -13,7 +13,7 @@ import Iris
 ///
 /// Callers customize only `resourceKey`. Iris always appends the validated
 /// pixel target, display scale and ordered processor identifiers so differently
-/// prepared platform images cannot alias in the same store. Decoder, provider, account, and
+/// prepared platform images cannot alias in the same store. Decoder, client, account, and
 /// resource scopes are not encoded automatically; `resourceKey` must namespace
 /// incompatible results when they share a store.
 public struct ImageCacheKey<ResourceKey: Hashable & Sendable>: Hashable, Sendable {

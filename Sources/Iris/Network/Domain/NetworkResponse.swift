@@ -1,14 +1,15 @@
 //
-//  ImageNetworkResponse.swift
+//  NetworkResponse.swift
 //  Iris
 //
 //  Created by weixi on 2026/8/3.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 import Foundation
 
-/// The complete byte response produced by a network provider.
-public struct ImageNetworkResponse: Sendable {
+/// The complete byte response produced by a network client.
+public struct NetworkResponse: Sendable {
     public let data: Data
     public let urlResponse: URLResponse?
 

@@ -1,11 +1,13 @@
 //
-//  IrisSessionTransportTests.swift
+//  URLSessionClientTests.swift
 //  IrisTests
 //
 //  Created by weixi on 2026/8/2.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 import Foundation
+import IrisTestSupport
 import Testing
 
 @testable import Iris
@@ -13,11 +15,170 @@ import Testing
 // Foundation routes URLProtocol subclasses through process-global loading
 // state. Plans are request-isolated below, while serialization keeps the
 // integration cases from competing for that shared subsystem.
-@Suite("Iris session transport", .serialized)
-struct IrisSessionTransportTests {
-    @Test("Iris stateless configuration has no hidden response state")
+@Suite("URLSession client", .serialized)
+struct URLSessionClientTests {
+    @Test("Default response cap is finite and positive")
+    func defaultResponseCapIsFinite() {
+        #expect(URLSessionClient.defaultMaximumResponseByteCount > 0)
+        #expect(
+            URLSessionClient.defaultMaximumResponseByteCount <= 200 * 1_024 * 1_024,
+        )
+    }
+
+    @Test(arguments: [0, -1])
+    func rejectsInvalidExplicitResponseCap(maximumResponseByteCount: Int) {
+        do {
+            _ = try URLSessionClient(
+                maximumResponseByteCount: maximumResponseByteCount,
+            )
+            Issue.record("Expected an invalid response cap error")
+        } catch let error as NetworkError {
+            guard case .invalidMaximumResponseByteCount(let actualValue) = error else {
+                Issue.record("Expected an invalid response cap, got \(error)")
+                return
+            }
+            #expect(actualValue == maximumResponseByteCount)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+
+    @Test("Preparing a request does not start response work")
+    func requestPreparationIsCold() async throws {
+        let started = AsyncTestSignal()
+        let request = TestURLProtocol.makeRequest { request in
+            started.signal()
+            request.send(
+                statusCode: 200,
+                data: Data([1, 2, 3]),
+            )
+        }
+        let client = makeClient()
+
+        let prepared = try await client.request(for: request.url!)
+
+        #expect(!started.hasSignalled)
+        let responseTask = Task { try await prepared.response() }
+        await started.wait()
+        let response = try await responseTask.value
+        #expect(response.data == Data([1, 2, 3]))
+    }
+
+    @Test("Default request identity uses the complete URL")
+    func requestIdentityUsesCompleteURL() async throws {
+        let url = try #require(
+            URL(string: "https://cdn.example.com/image@200x200.png?quality=80&v=2"),
+        )
+        let client = URLSessionClient()
+
+        let request = try await client.request(for: url)
+
+        #expect(request.identity == NetworkRequest.Identity(url))
+    }
+
+    @Test(arguments: [200, 204, 299])
+    func acceptsSuccessfulHTTPStatus(statusCode: Int) async throws {
+        let expectedData = Data([1, 2, 3])
+        let request = TestURLProtocol.makeRequest { request in
+            request.send(statusCode: statusCode, data: expectedData)
+        }
+        let client = makeClient()
+
+        let response = try await client.request(for: request.url!).response()
+
+        #expect(response.data == expectedData)
+        #expect((response.urlResponse as? HTTPURLResponse)?.statusCode == statusCode)
+    }
+
+    @Test("Rejects non-success HTTP status without discarding response")
+    func rejectsHTTPFailureStatus() async throws {
+        let request = TestURLProtocol.makeRequest { request in
+            request.send(statusCode: 404, data: Data([4, 0, 4]))
+        }
+        let client = makeClient()
+
+        do {
+            _ = try await client.request(for: request.url!).response()
+            Issue.record("Expected a non-success HTTP status error")
+        } catch let error as NetworkError {
+            guard case .unacceptableHTTPStatus(let response) = error else {
+                Issue.record("Expected an unacceptable HTTP status, got \(error)")
+                return
+            }
+            #expect(response.statusCode == 404)
+        }
+    }
+
+    @Test("A prepared request outlives the client that created it")
+    func preparedRequestRetainsSession() async throws {
+        let expectedData = Data([1, 2, 3])
+        let request = TestURLProtocol.makeRequest { request in
+            request.send(statusCode: 200, data: expectedData)
+        }
+        var client: URLSessionClient? = makeClient()
+        let prepared = try await #require(client).request(for: request.url!)
+        client = nil
+
+        let response = try await prepared.response()
+
+        #expect(response.data == expectedData)
+    }
+
+    @Test("A cancelled caller does not start URL loading")
+    func cancelledCallerDoesNotStartLoading() async throws {
+        let started = AsyncTestSignal()
+        let request = TestURLProtocol.makeRequest { request in
+            started.signal()
+            request.send(statusCode: 200, data: Data())
+        }
+        defer { TestURLProtocol.discardPlan(for: request) }
+        let prepared = try await makeClient().request(for: request.url!)
+        let gate = TestGate()
+        let task = Task {
+            await gate.wait()
+            return try await prepared.response()
+        }
+
+        task.cancel()
+        await gate.open()
+
+        await #expect(throws: CancellationError.self) {
+            try await task.value
+        }
+        #expect(!started.hasSignalled)
+    }
+
+    @Test("URL loading errors retain their original type", arguments: [URLError.Code.timedOut, .cancelled])
+    func preservesURLLoadingErrors(code: URLError.Code) async throws {
+        let request = TestURLProtocol.makeRequest { request in
+            request.fail(with: URLError(code))
+        }
+        let client = makeClient()
+
+        await #expect {
+            try await client.request(for: request.url!).response()
+        } throws: { error in
+            (error as? URLError)?.code == code
+        }
+    }
+
+    @Test("Cancellation reaches a task registered before or after it", arguments: [false, true])
+    func cancellationSurvivesTaskRegistration(cancelBeforeRegistration: Bool) {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: TestURL.value)
+        let cancellation = URLSessionClient.Cancellation()
+
+        if cancelBeforeRegistration { cancellation.cancel() }
+        cancellation.forward(to: task)
+        if !cancelBeforeRegistration { cancellation.cancel() }
+
+        #expect(task.state == .canceling || task.state == .completed)
+    }
+
+    @Test("Stateless configuration has no hidden response state")
     func statelessConfigurationSnapshot() {
-        let configuration = IrisNetworkProvider.irisStatelessConfiguration()
+        let configuration = URLSessionClient.statelessConfiguration()
 
         #expect(configuration.requestCachePolicy == .reloadIgnoringLocalCacheData)
         #expect(configuration.httpCookieStorage == nil)
@@ -29,11 +190,11 @@ struct IrisSessionTransportTests {
         #expect(configuration.protocolClasses?.contains { $0 == TestURLProtocol.self } != true)
     }
 
-    @Test("Streams chunks and returns complete data with original response")
-    func returnsCompleteStreamedResponse() async throws {
+    @Test("Collects chunks and returns complete data with original response")
+    func returnsCompleteResponse() async throws {
         let expectedData = Data([0, 1, 2, 3, 4, 5])
         let expectedResponse = URLResponse(
-            url: TransportTestURL.value,
+            url: TestURL.value,
             mimeType: "image/png",
             expectedContentLength: expectedData.count,
             textEncodingName: nil,
@@ -44,9 +205,9 @@ struct IrisSessionTransportTests {
             request.send(data: expectedData.dropFirst(2))
             request.finish()
         }
-        let transport = try makeTransport(maximumResponseByteCount: expectedData.count)
+        let client = makeClient(maximumResponseByteCount: expectedData.count)
 
-        let response = try await transport.send(request)
+        let response = try await client.request(for: request.url!).response()
 
         #expect(response.data == expectedData)
         #expect(response.urlResponse?.url == expectedResponse.url)
@@ -63,7 +224,7 @@ struct IrisSessionTransportTests {
         let firstRequest = TestURLProtocol.makeRequest { request in
             request.send(
                 response: URLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: firstData.count,
                     textEncodingName: nil,
@@ -75,7 +236,7 @@ struct IrisSessionTransportTests {
         let secondRequest = TestURLProtocol.makeRequest { request in
             request.send(
                 response: URLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: secondData.count,
                     textEncodingName: nil,
@@ -85,10 +246,10 @@ struct IrisSessionTransportTests {
             request.send(data: secondData.suffix(2))
             request.finish()
         }
-        let transport = try makeTransport(maximumResponseByteCount: 16)
+        let client = makeClient(maximumResponseByteCount: 16)
 
-        async let firstResponse = transport.send(firstRequest)
-        async let secondResponse = transport.send(secondRequest)
+        async let firstResponse = client.request(for: firstRequest.url!).response()
+        async let secondResponse = client.request(for: secondRequest.url!).response()
         let responses = try await (firstResponse, secondResponse)
 
         #expect(responses.0.data == firstData)
@@ -106,7 +267,7 @@ struct IrisSessionTransportTests {
         let request = TestURLProtocol.makeRequest { request in
             request.send(
                 response: URLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     mimeType: "image/png",
                     expectedContentLength: -1,
                     textEncodingName: nil,
@@ -117,13 +278,11 @@ struct IrisSessionTransportTests {
             }
             request.finish()
         }
-        let transport = try makeTransport(
+        let client = makeClient(
             maximumResponseByteCount: expectedData.count,
         )
 
-        let response = try await transport.send(
-            request,
-        )
+        let response = try await client.request(for: request.url!).response()
 
         #expect(response.data == expectedData)
     }
@@ -137,7 +296,7 @@ struct IrisSessionTransportTests {
             start: { request in
                 request.send(
                     response: URLResponse(
-                        url: TransportTestURL.value,
+                        url: TestURL.value,
                         mimeType: "image/png",
                         expectedContentLength: -1,
                         textEncodingName: nil,
@@ -150,14 +309,14 @@ struct IrisSessionTransportTests {
             },
             stop: { stopped.signal() },
         )
-        let transport = try makeTransport(
+        let client = makeClient(
             maximumResponseByteCount: maximumResponseByteCount,
         )
 
         do {
-            _ = try await transport.send(request)
+            _ = try await client.request(for: request.url!).response()
             Issue.record("Expected response admission to fail")
-        } catch let error as IrisNetworkProvider.Error {
+        } catch let error as NetworkError {
             expectAccumulatedBytesError(
                 error,
                 maximumResponseByteCount: maximumResponseByteCount,
@@ -172,7 +331,7 @@ struct IrisSessionTransportTests {
         let request = TestURLProtocol.makeRequest { request in
             request.send(
                 response: URLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     mimeType: nil,
                     expectedContentLength: -1,
                     textEncodingName: nil,
@@ -182,9 +341,9 @@ struct IrisSessionTransportTests {
             request.send(data: data.suffix(1))
             request.finish()
         }
-        let transport = try makeTransport(maximumResponseByteCount: data.count)
+        let client = makeClient(maximumResponseByteCount: data.count)
 
-        let response = try await transport.send(request)
+        let response = try await client.request(for: request.url!).response()
 
         #expect(response.data == data)
     }
@@ -196,7 +355,7 @@ struct IrisSessionTransportTests {
             start: { request in
                 request.send(
                     response: URLResponse(
-                        url: TransportTestURL.value,
+                        url: TestURL.value,
                         mimeType: nil,
                         expectedContentLength: -1,
                         textEncodingName: nil,
@@ -208,12 +367,12 @@ struct IrisSessionTransportTests {
             },
             stop: { stopped.signal() },
         )
-        let transport = try makeTransport(maximumResponseByteCount: 4)
+        let client = makeClient(maximumResponseByteCount: 4)
 
         do {
-            _ = try await transport.send(request)
+            _ = try await client.request(for: request.url!).response()
             Issue.record("Expected response admission to fail")
-        } catch let error as IrisNetworkProvider.Error {
+        } catch let error as NetworkError {
             expectAccumulatedBytesError(
                 error,
                 maximumResponseByteCount: 4,
@@ -222,25 +381,25 @@ struct IrisSessionTransportTests {
         await stopped.wait()
     }
 
-    @Test("Declared content length can reject before body accumulation")
-    func oversizedExpectedContentLengthFailsEarly() async throws {
+    @Test("Declared content length can reject before body accumulation", arguments: [Int64(5), Int64.max])
+    func oversizedExpectedContentLengthFailsEarly(length: Int64) async throws {
         let request = TestURLProtocol.makeRequest { request in
             request.send(
                 response: HTTPURLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     statusCode: 200,
                     httpVersion: "HTTP/1.1",
-                    headerFields: ["Content-Length": "5"],
+                    headerFields: ["Content-Length": String(length)],
                 )!,
             )
             request.finish()
         }
-        let transport = try makeTransport(maximumResponseByteCount: 4)
+        let client = makeClient(maximumResponseByteCount: 4)
 
         do {
-            _ = try await transport.send(request)
+            _ = try await client.request(for: request.url!).response()
             Issue.record("Expected response admission to fail")
-        } catch let error as IrisNetworkProvider.Error {
+        } catch let error as NetworkError {
             guard
                 case .declaredContentLengthExceedsLimit(
                     let maximumResponseByteCount,
@@ -251,28 +410,8 @@ struct IrisSessionTransportTests {
                 return
             }
             #expect(maximumResponseByteCount == 4)
-            #expect(declaredContentLength == 5)
+            #expect(declaredContentLength == length)
         }
-    }
-
-    @Test("Declared response length remains Int64 in admission diagnostics")
-    func declaredContentLengthDiagnosticDoesNotNarrow() {
-        let error = IrisSessionTransport.admissionError(
-            expectedContentLength: Int64.max,
-            maximumResponseByteCount: 4,
-        )
-
-        guard
-            case .declaredContentLengthExceedsLimit(
-                let maximumResponseByteCount,
-                let declaredContentLength,
-            ) = error
-        else {
-            Issue.record("Expected declared-length admission, got \(String(describing: error))")
-            return
-        }
-        #expect(maximumResponseByteCount == 4)
-        #expect(declaredContentLength == Int64.max)
     }
 
     @Test("Small declared length cannot bypass actual accumulation")
@@ -280,7 +419,7 @@ struct IrisSessionTransportTests {
         let request = TestURLProtocol.makeRequest { request in
             request.send(
                 response: HTTPURLResponse(
-                    url: TransportTestURL.value,
+                    url: TestURL.value,
                     statusCode: 200,
                     httpVersion: "HTTP/1.1",
                     headerFields: ["Content-Length": "1"],
@@ -290,12 +429,12 @@ struct IrisSessionTransportTests {
             request.send(data: Data([4, 5]))
             request.finish()
         }
-        let transport = try makeTransport(maximumResponseByteCount: 4)
+        let client = makeClient(maximumResponseByteCount: 4)
 
         do {
-            _ = try await transport.send(request)
+            _ = try await client.request(for: request.url!).response()
             Issue.record("Expected actual byte accumulation to enforce the cap")
-        } catch let error as IrisNetworkProvider.Error {
+        } catch let error as NetworkError {
             expectAccumulatedBytesError(
                 error,
                 maximumResponseByteCount: 4,
@@ -311,7 +450,7 @@ struct IrisSessionTransportTests {
             start: { request in
                 request.send(
                     response: URLResponse(
-                        url: TransportTestURL.value,
+                        url: TestURL.value,
                         mimeType: nil,
                         expectedContentLength: -1,
                         textEncodingName: nil,
@@ -321,9 +460,9 @@ struct IrisSessionTransportTests {
             },
             stop: { stopped.signal() },
         )
-        let transport = try makeTransport(maximumResponseByteCount: 16)
+        let client = makeClient(maximumResponseByteCount: 16)
         let task = Task {
-            try await transport.send(request)
+            try await client.request(for: request.url!).response()
         }
 
         await started.wait()
@@ -370,19 +509,19 @@ struct IrisSessionTransportTests {
         secondProtocol.stopLoading()
     }
 
-    private func makeTransport(
-        maximumResponseByteCount: Int,
-    ) throws -> IrisSessionTransport {
-        let configuration = URLSessionConfiguration.ephemeral
+    private func makeClient(
+        maximumResponseByteCount: Int = 1_024,
+    ) -> URLSessionClient {
+        let configuration = URLSessionClient.statelessConfiguration()
         configuration.protocolClasses = [TestURLProtocol.self]
-        return IrisSessionTransport(
+        return URLSessionClient(
             configuration: configuration,
             maximumResponseByteCount: maximumResponseByteCount,
         )
     }
 
     private func expectAccumulatedBytesError(
-        _ error: IrisNetworkProvider.Error,
+        _ error: NetworkError,
         maximumResponseByteCount: Int,
     ) {
         guard
@@ -415,9 +554,8 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
         let stop: Stop
     }
 
-    private static let planHeaderField = "X-Iris-Test-Plan"
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var plans: [String: Plan] = [:]
+    nonisolated(unsafe) private static var plans: [URL: Plan] = [:]
 
     private let planLock = NSLock()
     private var plan: Plan?
@@ -426,18 +564,20 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
         start: @escaping Start,
         stop: @escaping Stop = {},
     ) -> URLRequest {
-        let identifier = UUID().uuidString
+        let url = TestURL.value.appendingPathComponent(UUID().uuidString)
         lock.lock()
-        plans[identifier] = Plan(start: start, stop: stop)
+        plans[url] = Plan(start: start, stop: stop)
         lock.unlock()
 
-        var request = URLRequest(url: TransportTestURL.value)
-        request.setValue(identifier, forHTTPHeaderField: planHeaderField)
-        return request
+        return URLRequest(url: url)
+    }
+
+    static func discardPlan(for request: URLRequest) {
+        _ = takePlan(for: request)
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
-        request.value(forHTTPHeaderField: planHeaderField) != nil
+        request.url?.host == TestURL.value.host
     }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {
@@ -471,6 +611,18 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     }
 
+    func send(statusCode: Int, data: Data) {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil,
+        )!
+        send(response: response)
+        send(data: data)
+        finish()
+    }
+
     func send<DataBytes: DataProtocol>(data: DataBytes) {
         client?.urlProtocol(self, didLoad: Data(data))
     }
@@ -479,17 +631,15 @@ private final class TestURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
 
+    func fail(with error: any Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+
     private static func takePlan(for request: URLRequest) -> Plan? {
-        guard
-            let identifier = request.value(
-                forHTTPHeaderField: planHeaderField,
-            )
-        else {
-            return nil
-        }
+        guard let url = request.url else { return nil }
 
         lock.lock()
-        let plan = plans.removeValue(forKey: identifier)
+        let plan = plans.removeValue(forKey: url)
         lock.unlock()
         return plan
     }
@@ -534,6 +684,6 @@ private final class AsyncTestSignal: @unchecked Sendable {
     }
 }
 
-private enum TransportTestURL {
+private enum TestURL {
     static let value = URL(string: "https://iris.tests/network/image")!
 }

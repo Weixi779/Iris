@@ -12,7 +12,7 @@ import Iris
 public extension ImageCache {
     /// Creates a cache in the backing store's final-result compatibility domain.
     ///
-    /// When incompatible result or provider scopes share a store, `keyProvider`
+    /// When incompatible result or client scopes share a store, `keyProvider`
     /// must add a stable scope namespace or those scopes must use distinct
     /// physical stores or keyspaces.
     convenience init<ResourceKey, KeyProvider, Store>(
@@ -33,7 +33,7 @@ public extension ImageCache {
 
     /// Creates a cache keyed by the complete URL string.
     ///
-    /// The URL-only resource key adds no decoder, provider, or account scope.
+    /// The URL-only resource key adds no decoder, client, or account scope.
     /// Use this convenience only with a dedicated keyspace, or one in which the
     /// same URL, pixel target, display scale and processor identifiers identify interchangeable
     /// final images.

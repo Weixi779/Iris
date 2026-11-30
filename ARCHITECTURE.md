@@ -64,7 +64,7 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 各阶段任务队列与资源调度；
 - 未来阶段级观测和性能分析的关联边界；`v0.1.0-beta.1` 尚未实现该能力。
 
-运行时保持 cache-first：同步 Image Cache 先查，之后由 Cached Image Load Work 合并 Data Store read → Decode；只有完整 Cache-only miss 才让每个 Consumer 准备 Provider Request，再由 Network-capable Image Load Work 编排 Network、Decode 与回写。未配置某类 Cache 时直接退化对应路径，不创建空 Stage 或空 Work。
+运行时保持 cache-first：同步 Image Cache 先查，之后由 Cached Image Load Work 合并 Data Store read → Decode；只有完整 Cache-only miss 才让每个 Consumer 准备 Client Request，再由 Network-capable Image Load Work 编排 Network、Decode 与回写。未配置某类 Cache 时直接退化对应路径，不创建空 Stage 或空 Work。
 
 ## 存储与缓存
 
@@ -74,8 +74,8 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 对外边界首先保证可替换；未来引入观测时，不应要求具体实现绑死 Pipeline。
 - `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期与 I/O；未来的细粒度观测也归属于 Store，但 Store 不认识 `ImageRequest`。
 - `Iris` 中的 `ImageCache` 与 `ImageDataCache` 是 request-facing `final class` facade。`IrisCache` 提供 Key Provider、Store 合同与 configured endpoint construction，通过 `Iris` 的 package-only port 将实现绑定为一个 scope；Pipeline 只持有配置完成的 facade。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol。
-- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Provider / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
-- 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Provider 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Provider 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
+- 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Client / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Client 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
+- 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Client 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Client 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
 - 两类 Cache endpoint 的 Resource Key namespace 都只隔离 keyed access；共享同一 configured Store 同时表示共享 `removeAll` 的 bulk-clear domain。需要独立清空时必须使用不同 Store，或由具体 Store 自己拥有 namespace/物理目录及其清理范围。
 - 两类缓存都保留可定制的 Key，但 Value 由 Iris 固定：一级图片缓存固定为最终可展示的 `PlatformImage`，二级数据缓存固定为原始 encoded `Data`。用户不能将 Value 替换为 `ImageContainer` 或其他业务模型。
 - “一级”和“二级”只表示 Pipeline 的访问语义。具体实现可以使用进程内存、文件、SQLite、远端存储或组合方案；只要满足对应协议，Iris 不关心其物理介质。
@@ -103,51 +103,51 @@ Iris 的顶层图片来源是 `URL`，而不是调用方预先构造的 `URLRequ
 
 无 UI 环境的 Core convenience `ImageRequest(url:)` 明确定义为“保持原始像素、`@1x` representation”，不猜测全局主屏幕。SwiftUI/UIKit URL convenience 从实际 Environment/Trait 取得 scale，把可选 point target 逐边按 `ceil(target × displayScale)` 解析一次，再构造只含最终 `pixelTarget` 与独立 `displayScale` 的 Core Request。环境 scale 改变会形成新的 pixel target、display scale 与 Load identity。Request 不携带原始 point target、Decoder、Recipe、Work Identity、Cache Key 或 UI 状态。
 
-网络自定义不再拆成公共的“请求构造”与“网络传输”插槽。配置完成的 `ImageNetworkProvider` 完整拥有请求准备、Identity、执行与响应转换，并作为一个稳定依赖传入 Pipeline；当前不引入第三个 Attempt 层级。
+网络自定义不再拆成公共的“请求构造”与“网络传输”插槽。配置完成的 `NetworkClient` 完整拥有请求准备、Identity、执行与响应转换，并作为一个稳定依赖传入 Pipeline；当前不引入第三个 Attempt 层级。
 
-### 单一 Network Provider
+### 单一 Network Client
 
-Network 只保留一个公共替换边界：`ImageNetworkProvider`。每次加载时，Provider 从最终 URL 与自己的配置、认证和请求上下文异步准备一个闭包型 `ImageNetworkRequest`：
+Network 只保留一个公共替换边界：`NetworkClient`。每次加载时，Client 从最终 URL 与自己的配置、认证和请求上下文异步准备一个闭包型 `NetworkRequest`：
 
 ```text
 URL
-→ Provider.request(for:)
+→ Client.request(for:)
 → Request（RequestIdentity + cold operation）
 → KeyedTaskCoalescer
 → operation
 → Response（Data + URLResponse?）
 ```
 
-Provider 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 KeyedTaskCoalescer 选中的 operation 开始。冷执行是 Provider 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
+Client 完整拥有 Token、Header、签名、具体网络栈、发送、认证、重定向、Retry、响应验证和转换。`request(for:)` 可以异步准备上下文，但返回前不能启动产生 Response 的真实工作；真实执行只能从 KeyedTaskCoalescer 选中的 operation 开始。冷执行是 Client 合同，不能由 Request 类型自动证明，默认实现和第三方适配器必须用测试固定。
 
 Request 是 Iris 自有的闭包型类型擦除值，不是公共协议。当前 KeyedTaskCoalescer 只需要 Identity 和一次异步 Response operation；把相同两个成员改成协议不会增加能力，反而会引入外部 conformer 与未来协议演进负担。只有真实出现不同事件模型、独立运行中控制生命周期，或 Pipeline 必须调用的新能力时才重新讨论。
 
-Iris 不再公开 RequestBuilder 或 Transport 协议。它们确实能提供局部替换与复用，但当前没有真实生产消费者证明这些能力值得成为公共架构；需要认证 GET、POST、Alamofire、自定义 Session/Delegate、响应解密或私有协议时，实现完整 Provider。自定义 Provider 交付标准 encoded `Data` 后，结果重新进入统一的缓存、Decode、Process 与 UI Pipeline。
+Iris 不再公开 RequestBuilder 或 Transport 协议。它们确实能提供局部替换与复用，但当前没有真实生产消费者证明这些能力值得成为公共架构；需要认证 GET、POST、Alamofire、自定义 Session/Delegate、响应解密或私有协议时，实现完整 Client。自定义 Client 交付标准 encoded `Data` 后，结果重新进入统一的缓存、Decode、Process 与 UI Pipeline。
 
-### IrisNetworkProvider 与内部 IrisSessionTransport
+### URLSessionClient 与 ResponseCollector
 
-`IrisNetworkProvider` 是固定 GET 的默认实现。它使用完整 URL 作为默认 Request Identity，关闭 URL Cache、Cookie/Credential Storage 和 additional headers，并在 operation 内执行 HTTP 2xx 验证。
+`URLSessionClient` 是固定 GET 的默认实现。它使用完整 URL 作为默认 Request Identity，关闭 URL Cache、Cookie/Credential Storage 和 additional headers，并在 operation 内执行 HTTP 2xx 验证。
 
-默认 Provider 内部持有一个引用语义的 `IrisSessionTransport`。每次 operation 创建一个 task-specific `IrisResponseCollector`，由它接收该请求的 response、chunk 和 completion；Session 不维护 Task Registry，也不承担请求级终态路由。这两个具体类型保留为 internal 默认实现，不成为公共 Transport 插槽。
+`URLSessionClient` 直接拥有 URLSession，负责启动、取消桥接、异步返回和 HTTP 验证。每次 operation 创建一个 internal `ResponseCollector`，由它接收该请求的 response 和 chunk、检查大小，并通过注入的 completion 闭包交付一次完整结果。Collector 不拥有 continuation 或调用方生命周期；Session 不维护 Task Registry。
 
-Provider 长期持有 transport；返回的 Request operation 也强持有它，因此 Provider 被释放后存活 operation 仍可完成。每个 URLSessionTask 在完成前强持有自己的 Collector，请求完成后自然释放；当前没有确定性手动关闭的真实消费者，因此不提供 internal 或 public shutdown 生命周期。
+Request operation 捕获 Client 并保留其 Session，因此原始 Client 离开作用域后，已准备的 Request 仍可完成。每个 URLSessionTask 在完成前强持有自己的 Collector，请求完成后自然释放；当前没有确定性手动关闭的真实消费者，因此不提供 internal 或 public shutdown 生命周期。
 
-默认 transport 必须在累计响应 bytes 的位置实施配置完成的单响应上限：`Content-Length` 只用于提前拒绝，实际累计量才是最终裁决；超限立即取消底层任务，不返回部分 Data，也不创建下游 Work Identity。该边界不扩张为跨并发请求的总内存预算；自定义 Provider 负责自己的流式准入和取消桥接。
+默认 Client 配置单响应上限，由 Collector 在累计响应 bytes 的位置检查：`Content-Length` 只用于提前拒绝，实际累计量才是最终裁决；超限立即取消底层任务，不返回部分 Data，也不创建下游 Work Identity。`NetworkError` 保留具体配置、响应缺失、大小或 HTTP 错误，URLSession 错误原样透传，调用方取消归一为 `CancellationError`。该边界不扩张为跨并发请求的总内存预算；自定义 Client 负责自己的字节准入和取消桥接。
 
 ### 网络请求合并
 
-网络任务合并发生在 Provider 完成 Request 准备之后、Request operation 真正开始执行之前。Request 同时携带一个不可空的 `ImageNetworkRequestIdentity`。
+网络任务合并发生在 Client 完成 Request 准备之后、Request operation 真正开始执行之前。Request 同时携带一个不可空的 `NetworkRequest.Identity`。
 
-- Iris 自己创建的无 Cookie Storage、Credential Storage、URL Cache、Session additional headers 或自定义 URLProtocol 的 stateless GET 组合，按当前 Provider/Pipeline scope 内的完整最终 URL提供 Identity；
-- Provider 负责根据 URL、Header、Token、Method、Cookie、认证和底层配置等完整响应语义生成 Identity；
-- 无法稳定快照动态响应状态时，每次请求构造必须使用 `ImageNetworkRequestIdentity.unique()`；每次调用产生新的进程内身份，因此仍进入 KeyedTaskCoalescer，但不会加入其他工作；
-- 所有 Provider 都必须发布稳定 Identity 或每次使用 `.unique()`，不存在无 Identity 的 direct-send 路径；
+- Iris 自己创建的无 Cookie Storage、Credential Storage、URL Cache、Session additional headers 或自定义 URLProtocol 的 stateless GET 组合，按当前 Client/Pipeline scope 内的完整最终 URL提供 Identity；
+- Client 负责根据 URL、Header、Token、Method、Cookie、认证和底层配置等完整响应语义生成 Identity；
+- 无法稳定快照动态响应状态时，每次请求构造必须使用 `NetworkRequest.Identity.unique()`；每次调用产生新的进程内身份，因此仍进入 KeyedTaskCoalescer，但不会加入其他工作；
+- 所有 Client 都必须发布稳定 Identity 或每次使用 `.unique()`，不存在无 Identity 的 direct-send 路径；
 - Merge Key 必须捕获不可变快照，并在对应 Execution 生命周期内保持 equality/hash 稳定；`Hashable & Sendable` 不会自动让可变引用状态满足这一点；
 - Iris 不自动序列化或哈希任意 URLRequest 来推导合并关系。
 
-两个 Request Identity 相等，表示两个同时进行的请求通过这个已配置 Provider 执行时，可以安全共享同一份响应 Data。这是一项由 Provider 生成并承担的等价性承诺。Identity 只服务进行中的网络工作，不自动充当资源 signature、二级数据缓存 Key、Decode Key 或最终图片缓存 Key。
+两个 Request Identity 相等，表示两个同时进行的请求通过这个已配置 Client 执行时，可以安全共享同一份响应 Data。这是一项由 Client 生成并承担的等价性承诺。Identity 只服务进行中的网络工作，不自动充当资源 signature、二级数据缓存 Key、Decode Key 或最终图片缓存 Key。
 
-用户提供的资源 Id 或缓存 Key 不能自动授权 Iris 合并网络执行。Iris 不检查自定义 Provider 的隐藏状态，也不验证用户 Identity 是否正确；安全默认由内置 Provider 负责，自定义 Provider 的正确性由实现者负责。
+用户提供的资源 Id 或缓存 Key 不能自动授权 Iris 合并网络执行。Iris 不检查自定义 Client 的隐藏状态，也不验证用户 Identity 是否正确；安全默认由内置 Client 负责，自定义 Client 的正确性由实现者负责。
 
 ### 不设计 Attempt
 
@@ -156,7 +156,7 @@ Iris 不提供 Attempt、RetryPolicy 或 RetryStrategy：
 - UI 或上层封装收到失败结果及原始 ImageRequest 后，可以再次执行完整请求；
 - 再次执行会重新检查缓存，并在满足内置 GET 合并条件时参与新一轮工作合并；
 - 重试次数、退避、用户点击重试等属于调用方策略；
-- 连接恢复、协议级重传等透明行为属于 Network Provider、URLSession 等底层实现。
+- 连接恢复、协议级重传等透明行为属于 Network Client、URLSession 等底层实现。
 
 同一个 ImageRequest 再次执行是一轮新的 Load，不是旧 Load 中公开可见的第二次 Attempt。
 
@@ -229,7 +229,7 @@ CachedImageLoadWorkIdentity
 + ordered Processor identifiers
 
 NetworkImageLoadWorkIdentity
-= ImageNetworkRequestIdentity
+= NetworkRequest.Identity
 + ImageDataCacheAccessIdentity?
 + ImageCacheAccessIdentity?
 + pixelTarget
@@ -298,24 +298,24 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 
 - 同一份网络、解码或处理工作应能够按合适的阶段合并，而不是让每个 View 重复执行。
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
-  - `ImageNetworkRequestIdentity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Coalescer；
+  - `NetworkRequest.Identity` 只服务当前进程中正在执行的网络工作且不可空；稳定相等值允许共享响应，`.unique()` 为一次独立工作建立单元素等价类；所有请求都参与 Network Coalescer；
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
-  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Provider / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
+  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Client / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，由共享 producer 在最终不可变 bytes 形成后创建；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
 - 派生 Work Identity 只组合对应阶段所需的基础身份与结果语义：
   - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
-  - `NetworkImageLoadWorkIdentity = ImageNetworkRequestIdentity + ImageDataCacheAccessIdentity? + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
+  - `NetworkImageLoadWorkIdentity = NetworkRequest.Identity + ImageDataCacheAccessIdentity? + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；
   - `DecodeWorkIdentity = EncodedDataWorkIdentity + pixelTarget + displayScale`；
   - `ProcessWorkIdentity = DecodeWorkIdentity + ordered Processor identifiers`，合并整条加工链。
   这些 Work Identity 整体都不可持久化，也不能代替 Cache Key。
 - 二级 Store 的每次独立命中都由拥有该读取的 producer 签发新的 `EncodedDataWorkIdentity`；只有同一原子 snapshot revision 或明确共享的读取 operation 才能复用 Identity，单独的 Data Cache Key 永远不能授权 Decode Work 合并。
 - 用户提供的资源 Id 或缓存 Key 只能参与持久数据或图片身份，不能声明两个网络执行等价，也不能伪造 encoded snapshot 相等。
-- 自定义 Network Provider，包括内部使用 POST 的实现，必须选择稳定 Request Identity 或 `.unique()`；无论是否与其他请求合并，它返回 Data 后都可参与下游缓存、Decode 和 Process 的共享工作。
+- 自定义 Network Client，包括内部使用 POST 的实现，必须选择稳定 Request Identity 或 `.unique()`；无论是否与其他请求合并，它返回 Data 后都可参与下游缓存、Decode 和 Process 的共享工作。
 - 合并后的工作需要向多个 Consumer 分发结果和进度。
 - Consumer 可以独立取消；只有没有 Consumer 继续需要结果时，底层共享工作才应结束。
 - 预取图片变为可见图片、或高优先级 Consumer 加入共享工作时，可能需要动态提升优先级；Consumer 离开后的具体降级策略尚未冻结。
 - 任务队列和调度器属于 Pipeline 内部闭环，不作为一个万能 `any TaskExecutor` 公开给调用方。
-- 外部扩展的是 Network Provider、ImageDecoding、ImageProcessor、Cache Key Provider 与 keyed Store，而不是越过 Pipeline 直接接管所有任务执行。
+- 外部扩展的是 Network Client、ImageDecoding、ImageProcessor、Cache Key Provider 与 keyed Store，而不是越过 Pipeline 直接接管所有任务执行。
 
 ### KeyedTaskCoalescer 的并发边界
 
@@ -363,7 +363,7 @@ KeyedTaskCoalescer
 
 - 观测不能反向控制 Pipeline；
 - 不为了观测引入公开 Task Registry 或 Attempt 模型；
-- Cache 和 Network Provider 可以保留自己的更细粒度观测；
+- Cache 和 Network Client 可以保留自己的更细粒度观测；
 - 成功和失败结果都应能够关联回原始 ImageRequest。
 
 ## 展示层
@@ -396,8 +396,8 @@ KeyedTaskCoalescer
 - 强制使用 HTTP Cache；
 - 在通用 Store 协议中强制 TTL、TTI、LRU 或某一种淘汰策略；
 - 在配置完成的 `ImageCache` / `ImageDataCache` 之上再增加一层可替换整套 endpoint 语义的高层 protocol；
-- 在 `IrisNetworkProvider` 中提供 POST、HTTP body 或其他非 GET 请求语义；
-- 允许普通 Request Modifier 改变内置 Provider 的 HTTP method；
+- 在 `URLSessionClient` 中提供 POST、HTTP body 或其他非 GET 请求语义；
+- 允许普通 Request Modifier 改变内置 Client 的 HTTP method；
 - 自动分析、序列化或哈希任意 URLRequest 来推导网络合并关系；
 - 将网络 Merge Key 自动复用为资源 signature、缓存 Key、Decode Key 或图片身份；
 - 强制依赖 Latte 或其他远端图片库；

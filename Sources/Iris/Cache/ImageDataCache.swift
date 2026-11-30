@@ -11,7 +11,7 @@ import Foundation
 /// A configured encoded-data cache which binds encoded-resource identity to storage.
 ///
 /// This facade and its backing logical keyspace form one encoded-resource
-/// compatibility domain. Sharing them across providers declares that equal
+/// compatibility domain. Sharing them across clients declares that equal
 /// cache keys identify interchangeable encoded bytes. Separate
 /// `ImageDataCache` instances do not isolate equal physical keys in a shared
 /// store.

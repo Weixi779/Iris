@@ -18,7 +18,7 @@ struct ImagePipelineTests {
     func endToEnd() async throws {
         let data = try TestImageFactory.encodedImage(width: 8, height: 4)
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: data),
+            networkClient: ImmediatePipelineClient(data: data),
         )
         let request = try ImageRequest(
             url: PipelineTestURL.value,
@@ -47,7 +47,7 @@ struct ImagePipelineTests {
             animation: .poster,
         )
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [
                 RecordingPipelineDecoder(
                     name: "first",
@@ -82,7 +82,7 @@ struct ImagePipelineTests {
     func customFormatDecoder() async throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(
+            networkClient: ImmediatePipelineClient(
                 data: Data([0x71, 0x6F, 0x69, 0x66]),
             ),
             decoders: [
@@ -108,7 +108,7 @@ struct ImagePipelineTests {
     func claimedFailure() async throws {
         let recorder = PipelineDecoderRecorder()
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [
                 RecordingPipelineDecoder(
                     name: "claimed",
@@ -136,7 +136,7 @@ struct ImagePipelineTests {
     @Test("All unsupported decoders produce an explicit error")
     func unsupportedFormat() async throws {
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [],
         )
         let request = try ImageRequest(
@@ -157,9 +157,9 @@ struct ImagePipelineTests {
             image: try TestImageFactory.platformImage(),
             animation: .poster,
         )
-        let provider = ControlledPipelineProvider(
+        let client = ControlledPipelineClient(
             data: Data([0x01]),
-            identity: ImageNetworkRequestIdentity(
+            identity: NetworkRequest.Identity(
                 ObservedPipelineIdentity(
                     value: 1,
                     comparisonObserved: networkIdentityCompared,
@@ -167,7 +167,7 @@ struct ImagePipelineTests {
             ),
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [
                 RecordingPipelineDecoder(
                     name: "decoder",
@@ -184,18 +184,18 @@ struct ImagePipelineTests {
         let first = Task { try await pipeline.image(for: request) }
         defer {
             first.cancel()
-            provider.releaseResponse.signal()
+            client.releaseResponse.signal()
         }
-        try await provider.responseStarted.wait()
+        try await client.responseStarted.wait()
         let second = Task { try await pipeline.image(for: request) }
         defer { second.cancel() }
 
         try await networkIdentityCompared.wait()
-        provider.releaseResponse.signal()
+        client.releaseResponse.signal()
 
         _ = try await first.value
         _ = try await second.value
-        #expect(await provider.responseCount == 1)
+        #expect(await client.responseCount == 1)
         #expect(await decoderRecorder.names == ["decoder"])
     }
 
@@ -212,7 +212,7 @@ struct ImagePipelineTests {
             release: releaseDecode,
         )
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let firstRequest = try ImageRequest(
@@ -250,14 +250,14 @@ struct ImagePipelineTests {
 
     @Test("Different Request identities never merge complete image work")
     func differentRequestIdentitiesDoNotMerge() async throws {
-        let provider = UniquePipelineProvider(data: Data([0x01]))
+        let client = UniquePipelineClient(data: Data([0x01]))
         let decoderRecorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
             animation: .poster,
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [
                 RecordingPipelineDecoder(
                     name: "decoder",
@@ -276,29 +276,29 @@ struct ImagePipelineTests {
         defer {
             first.cancel()
             second.cancel()
-            Task { await provider.releaseResponses.signal() }
+            Task { await client.releaseResponses.signal() }
         }
 
-        try await provider.responsesStarted.wait()
-        await provider.releaseResponses.signal()
+        try await client.responsesStarted.wait()
+        await client.releaseResponses.signal()
 
         _ = try await first.value
         _ = try await second.value
 
-        #expect(await provider.responseCount == 2)
+        #expect(await client.responseCount == 2)
         #expect(await decoderRecorder.names == ["decoder", "decoder"])
     }
 
     @Test("Completed work is not retained as a cache")
     func sequentialLoadsRunAgain() async throws {
-        let provider = ImmediatePipelineProvider(data: Data([0x01]))
+        let client = ImmediatePipelineClient(data: Data([0x01]))
         let recorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
             animation: .poster,
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [
                 RecordingPipelineDecoder(
                     name: "decoder",
@@ -315,14 +315,14 @@ struct ImagePipelineTests {
         _ = try await pipeline.image(for: request)
         _ = try await pipeline.image(for: request)
 
-        #expect(await provider.responseCount == 2)
+        #expect(await client.responseCount == 2)
         #expect(await recorder.names == ["decoder", "decoder"])
     }
 
-    @Test("Provider errors are preserved while the Consumer is active")
-    func providerError() async throws {
+    @Test("Client errors are preserved while the Consumer is active")
+    func clientError() async throws {
         let pipeline = ImagePipeline(
-            networkProvider: FailingPipelineProvider(
+            networkClient: FailingPipelineClient(
                 error: URLError(.timedOut),
             ),
         )
@@ -333,7 +333,7 @@ struct ImagePipelineTests {
 
         do {
             _ = try await pipeline.image(for: request)
-            Issue.record("Expected the Provider error")
+            Issue.record("Expected the Client error")
         } catch let error as URLError {
             #expect(error.code == .timedOut)
         } catch {
@@ -345,7 +345,7 @@ struct ImagePipelineTests {
     func handoffCancellation() async throws {
         let recorder = PipelineDecoderRecorder()
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [
                 RecordingPipelineDecoder(
                     name: "decoder",
@@ -390,7 +390,7 @@ struct ImagePipelineTests {
             release: releaseDecode,
         )
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [ControlledPipelineDecoder(probe: probe)],
         )
         let request = try ImageRequest(
@@ -425,16 +425,16 @@ struct ImagePipelineTests {
     @Test("Cancelling one equal-load Consumer during Network preserves shared work")
     func oneConsumerCancellationDuringNetwork() async throws {
         let networkIdentityCompared = PipelineSignal()
-        let provider = ControlledPipelineProvider(
+        let client = ControlledPipelineClient(
             data: try TestImageFactory.encodedImage(width: 2, height: 1),
-            identity: ImageNetworkRequestIdentity(
+            identity: NetworkRequest.Identity(
                 ObservedPipelineIdentity(
                     value: 1,
                     comparisonObserved: networkIdentityCompared,
                 ),
             ),
         )
-        let pipeline = ImagePipeline(networkProvider: provider)
+        let pipeline = ImagePipeline(networkClient: client)
         let request = try ImageRequest(
             url: PipelineTestURL.value,
             displayScale: 1,
@@ -443,9 +443,9 @@ struct ImagePipelineTests {
         let cancelled = Task { try await pipeline.image(for: request) }
         defer {
             cancelled.cancel()
-            provider.releaseResponse.signal()
+            client.releaseResponse.signal()
         }
-        try await provider.responseStarted.wait()
+        try await client.responseStarted.wait()
         let remaining = Task { try await pipeline.image(for: request) }
         defer { remaining.cancel() }
 
@@ -455,18 +455,18 @@ struct ImagePipelineTests {
             _ = try await cancelled.value
         }
 
-        provider.releaseResponse.signal()
+        client.releaseResponse.signal()
         _ = try await remaining.value
-        #expect(await provider.responseCount == 1)
-        #expect(await provider.cancellationCount == 0)
+        #expect(await client.responseCount == 1)
+        #expect(await client.cancellationCount == 0)
     }
 
     @Test("Cancelling one equal-load Consumer during Decode preserves shared work")
     func oneConsumerCancellationDuringDecode() async throws {
         let imageIdentityCompared = PipelineSignal()
-        let provider = ControlledPipelineProvider(
+        let client = ControlledPipelineClient(
             data: Data([0x01]),
-            identity: ImageNetworkRequestIdentity(
+            identity: NetworkRequest.Identity(
                 ObservedPipelineIdentity(
                     value: 1,
                     comparisonObserved: imageIdentityCompared,
@@ -484,7 +484,7 @@ struct ImagePipelineTests {
             release: releaseDecode,
         )
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let request = try ImageRequest(
@@ -495,15 +495,15 @@ struct ImagePipelineTests {
         let cancelled = Task { try await pipeline.image(for: request) }
         defer {
             cancelled.cancel()
-            provider.releaseResponse.signal()
+            client.releaseResponse.signal()
             Task { await releaseDecode.signal() }
         }
-        try await provider.responseStarted.wait()
+        try await client.responseStarted.wait()
         let remaining = Task { try await pipeline.image(for: request) }
         defer { remaining.cancel() }
 
         try await imageIdentityCompared.wait()
-        provider.releaseResponse.signal()
+        client.releaseResponse.signal()
         try await decodeStarted.wait()
 
         cancelled.cancel()
@@ -517,7 +517,7 @@ struct ImagePipelineTests {
         await releaseDecode.signal()
         _ = try await remaining.value
 
-        #expect(await provider.responseCount == 1)
+        #expect(await client.responseCount == 1)
         #expect(await decodeProbe.invocations.count == 1)
         #expect(await decodeProbe.cancellationCount == 0)
     }
@@ -525,16 +525,16 @@ struct ImagePipelineTests {
     @Test("Cancelling one output variant preserves shared Network work")
     func oneOutputCancellationDuringNetwork() async throws {
         let networkIdentityCompared = PipelineSignal()
-        let provider = ControlledPipelineProvider(
+        let client = ControlledPipelineClient(
             data: try TestImageFactory.encodedImage(width: 2, height: 1),
-            identity: ImageNetworkRequestIdentity(
+            identity: NetworkRequest.Identity(
                 ObservedPipelineIdentity(
                     value: 1,
                     comparisonObserved: networkIdentityCompared,
                 ),
             ),
         )
-        let pipeline = ImagePipeline(networkProvider: provider)
+        let pipeline = ImagePipeline(networkClient: client)
         let cancelledRequest = try ImageRequest(
             url: PipelineTestURL.value,
             displayScale: 2,
@@ -549,9 +549,9 @@ struct ImagePipelineTests {
         }
         defer {
             cancelled.cancel()
-            provider.releaseResponse.signal()
+            client.releaseResponse.signal()
         }
-        try await provider.responseStarted.wait()
+        try await client.responseStarted.wait()
         let remaining = Task {
             try await pipeline.image(for: remainingRequest)
         }
@@ -563,21 +563,21 @@ struct ImagePipelineTests {
             _ = try await cancelled.value
         }
 
-        #expect(await provider.responseCount == 1)
-        #expect(await provider.cancellationCount == 0)
+        #expect(await client.responseCount == 1)
+        #expect(await client.cancellationCount == 0)
 
-        provider.releaseResponse.signal()
+        client.releaseResponse.signal()
         _ = try await remaining.value
 
-        #expect(await provider.responseCount == 1)
-        #expect(await provider.cancellationCount == 0)
+        #expect(await client.responseCount == 1)
+        #expect(await client.cancellationCount == 0)
     }
 
     @Test("Cancelling the last Consumer cancels network work")
     func lastConsumerCancelsNetwork() async throws {
-        let provider = ControlledPipelineProvider(data: Data([0x01]))
+        let client = ControlledPipelineClient(data: Data([0x01]))
         let pipeline = ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [],
         )
         let request = try ImageRequest(
@@ -587,18 +587,18 @@ struct ImagePipelineTests {
         let consumer = Task { try await pipeline.image(for: request) }
         defer {
             consumer.cancel()
-            provider.releaseResponse.signal()
+            client.releaseResponse.signal()
         }
 
-        try await provider.responseStarted.wait()
+        try await client.responseStarted.wait()
         consumer.cancel()
         await #expect(throws: CancellationError.self) {
             _ = try await consumer.value
         }
-        provider.releaseResponse.signal()
-        try await provider.responseFinished.wait()
+        client.releaseResponse.signal()
+        try await client.responseFinished.wait()
 
-        #expect(await provider.cancellationCount == 1)
+        #expect(await client.cancellationCount == 1)
     }
 
     @Test("Cancelling the last Consumer cancels decode work")
@@ -614,7 +614,7 @@ struct ImagePipelineTests {
             release: releaseDecode,
         )
         let pipeline = ImagePipeline(
-            networkProvider: ImmediatePipelineProvider(data: Data([0x01])),
+            networkClient: ImmediatePipelineClient(data: Data([0x01])),
             decoders: [ControlledPipelineDecoder(probe: decodeProbe)],
         )
         let request = try ImageRequest(
@@ -639,7 +639,7 @@ struct ImagePipelineTests {
     }
 }
 
-private actor ImmediatePipelineProvider: ImageNetworkProvider {
+private actor ImmediatePipelineClient: NetworkClient {
     private let data: Data
     private(set) var responseCount = 0
 
@@ -647,53 +647,53 @@ private actor ImmediatePipelineProvider: ImageNetworkProvider {
         self.data = data
     }
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: ImageNetworkRequestIdentity(url)) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: NetworkRequest.Identity(url)) { [self] in
             await response()
         }
     }
 
-    private func response() -> ImageNetworkResponse {
+    private func response() -> NetworkResponse {
         responseCount += 1
-        return ImageNetworkResponse(data: data, urlResponse: nil)
+        return NetworkResponse(data: data, urlResponse: nil)
     }
 }
 
-private struct FailingPipelineProvider: ImageNetworkProvider {
+private struct FailingPipelineClient: NetworkClient {
     let error: URLError
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) {
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) {
             throw error
         }
     }
 }
 
-private actor ControlledPipelineProvider: ImageNetworkProvider {
+private actor ControlledPipelineClient: NetworkClient {
     nonisolated let responseStarted = PipelineSignal()
     nonisolated let releaseResponse = PipelineSignal()
     nonisolated let responseFinished = PipelineSignal()
 
     private let data: Data
-    private let identity: ImageNetworkRequestIdentity
+    private let identity: NetworkRequest.Identity
     private(set) var responseCount = 0
     private(set) var cancellationCount = 0
 
     init(
         data: Data,
-        identity: ImageNetworkRequestIdentity = .unique(),
+        identity: NetworkRequest.Identity = .unique(),
     ) {
         self.data = data
         self.identity = identity
     }
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: identity) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: identity) { [self] in
             try await response()
         }
     }
 
-    private func response() async throws -> ImageNetworkResponse {
+    private func response() async throws -> NetworkResponse {
         responseCount += 1
         responseStarted.signal()
         await releaseResponse.waitIgnoringCancellation()
@@ -702,11 +702,11 @@ private actor ControlledPipelineProvider: ImageNetworkProvider {
         }
         responseFinished.signal()
         try Task.checkCancellation()
-        return ImageNetworkResponse(data: data, urlResponse: nil)
+        return NetworkResponse(data: data, urlResponse: nil)
     }
 }
 
-private actor UniquePipelineProvider: ImageNetworkProvider {
+private actor UniquePipelineClient: NetworkClient {
     nonisolated let responsesStarted = PipelineCountEvent(expectedCount: 2)
     nonisolated let releaseResponses = PipelineCountEvent(expectedCount: 1)
 
@@ -717,17 +717,17 @@ private actor UniquePipelineProvider: ImageNetworkProvider {
         self.data = data
     }
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) { [self] in
             try await response()
         }
     }
 
-    private func response() async throws -> ImageNetworkResponse {
+    private func response() async throws -> NetworkResponse {
         responseCount += 1
         await responsesStarted.signal()
         await releaseResponses.waitIgnoringCancellation()
-        return ImageNetworkResponse(data: data, urlResponse: nil)
+        return NetworkResponse(data: data, urlResponse: nil)
     }
 }
 

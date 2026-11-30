@@ -19,7 +19,7 @@ struct AnimatedNetworkImageRendererTests {
     @Test("The Presentation entry point accepts the animated Renderer")
     func publicEntryPoint() throws {
         let pipeline = ImagePipeline(
-            networkProvider: AnimationEntryPointProvider(),
+            networkClient: AnimationEntryPointClient(),
         )
         let request = try ImageRequest(
             url: #require(URL(string: "https://example.test/animated.gif")),
@@ -126,10 +126,10 @@ struct AnimatedNetworkImageRendererTests {
     }
 }
 
-private struct AnimationEntryPointProvider: ImageNetworkProvider {
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) {
-            ImageNetworkResponse(data: Data(), urlResponse: nil)
+private struct AnimationEntryPointClient: NetworkClient {
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) {
+            NetworkResponse(data: Data(), urlResponse: nil)
         }
     }
 }

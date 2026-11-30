@@ -20,7 +20,7 @@ struct NetworkImageLoaderTests {
     func publicEntryPoints() throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
-            provider: ImmediatePresentationProvider(),
+            client: ImmediatePresentationClient(),
             image: image,
         )
         let request = try presentationRequest()
@@ -35,13 +35,13 @@ struct NetworkImageLoaderTests {
     func lateResult() async throws {
         let firstImage = try TestImageFactory.platformImage()
         let secondImage = try TestImageFactory.platformImage(width: 2)
-        let firstProvider = BlockingPresentationProvider()
+        let firstClient = BlockingPresentationClient()
         let firstPipeline = pipeline(
-            provider: firstProvider,
+            client: firstClient,
             image: firstImage,
         )
         let secondPipeline = pipeline(
-            provider: ImmediatePresentationProvider(),
+            client: ImmediatePresentationClient(),
             image: secondImage,
         )
         let request = try presentationRequest()
@@ -50,13 +50,13 @@ struct NetworkImageLoaderTests {
         let firstLoad = Task { @MainActor in
             await loader.load(request, pipeline: firstPipeline)
         }
-        await firstProvider.started.wait()
+        await firstClient.started.wait()
 
         await loader.load(request, pipeline: secondPipeline)
         #expect(loader.state == .loaded)
         #expect(loader.presentation?.container.image === secondImage)
 
-        await firstProvider.release.open()
+        await firstClient.release.open()
         await firstLoad.value
 
         #expect(loader.state == .loaded)
@@ -67,7 +67,7 @@ struct NetworkImageLoaderTests {
     func presentationIdentityGate() async throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
-            provider: ImmediatePresentationProvider(),
+            client: ImmediatePresentationClient(),
             image: image,
         )
         let request = try presentationRequest()
@@ -100,7 +100,7 @@ struct NetworkImageLoaderTests {
     func cancelledResolution() async throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
-            provider: ImmediatePresentationProvider(),
+            client: ImmediatePresentationClient(),
             image: image,
         )
         let request = try presentationRequest()
@@ -124,8 +124,8 @@ struct NetworkImageLoaderTests {
     @Test("A failed identity can be executed again")
     func retryFailure() async throws {
         let image = try TestImageFactory.platformImage()
-        let provider = FailingOncePresentationProvider()
-        let pipeline = pipeline(provider: provider, image: image)
+        let client = FailingOncePresentationClient()
+        let pipeline = pipeline(client: client, image: image)
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
 
@@ -137,21 +137,21 @@ struct NetworkImageLoaderTests {
 
         #expect(loader.state == .loaded)
         #expect(loader.presentation?.container.image === image)
-        #expect(await provider.responseCount == 2)
+        #expect(await client.responseCount == 2)
     }
 
     @Test("A cancelled identity can be executed again")
     func retryCancellation() async throws {
         let image = try TestImageFactory.platformImage()
-        let provider = BlockingFirstPresentationProvider()
-        let pipeline = pipeline(provider: provider, image: image)
+        let client = BlockingFirstPresentationClient()
+        let pipeline = pipeline(client: client, image: image)
         let request = try presentationRequest()
         let loader = NetworkImageLoader()
 
         let firstLoad = Task { @MainActor in
             await loader.load(request, pipeline: pipeline)
         }
-        await provider.started.wait()
+        await client.started.wait()
         loader.cancelLoading()
         #expect(loader.state == .cancelled)
 
@@ -159,17 +159,17 @@ struct NetworkImageLoaderTests {
         #expect(loader.state == .loaded)
         #expect(loader.presentation?.container.image === image)
 
-        await provider.release.open()
+        await client.release.open()
         await firstLoad.value
         #expect(loader.state == .loaded)
-        #expect(await provider.responseCount == 2)
+        #expect(await client.responseCount == 2)
     }
 
     @Test("Reset clears the complete presentation state")
     func reset() async throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(
-            provider: ImmediatePresentationProvider(),
+            client: ImmediatePresentationClient(),
             image: image,
         )
         let loader = NetworkImageLoader()
@@ -187,11 +187,11 @@ struct NetworkImageLoaderTests {
     }
 
     private func pipeline(
-        provider: some ImageNetworkProvider,
+        client: some NetworkClient,
         image: PlatformImage,
     ) -> ImagePipeline {
         ImagePipeline(
-            networkProvider: provider,
+            networkClient: client,
             decoders: [PresentationDecoder(image: image)],
         )
     }
@@ -216,67 +216,67 @@ private struct PresentationDecoder: ImageDecoding {
     }
 }
 
-private struct ImmediatePresentationProvider: ImageNetworkProvider {
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) {
-            ImageNetworkResponse(data: Data([0x01]), urlResponse: nil)
+private struct ImmediatePresentationClient: NetworkClient {
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) {
+            NetworkResponse(data: Data([0x01]), urlResponse: nil)
         }
     }
 }
 
-private actor BlockingPresentationProvider: ImageNetworkProvider {
+private actor BlockingPresentationClient: NetworkClient {
     nonisolated let started = TestGate()
     nonisolated let release = TestGate()
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) { [self] in
             await started.open()
             await release.wait()
-            return ImageNetworkResponse(data: Data([0x01]), urlResponse: nil)
+            return NetworkResponse(data: Data([0x01]), urlResponse: nil)
         }
     }
 }
 
-private actor BlockingFirstPresentationProvider: ImageNetworkProvider {
+private actor BlockingFirstPresentationClient: NetworkClient {
     nonisolated let started = TestGate()
     nonisolated let release = TestGate()
 
     private(set) var responseCount = 0
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) { [self] in
             try await response()
         }
     }
 
-    private func response() async throws -> ImageNetworkResponse {
+    private func response() async throws -> NetworkResponse {
         responseCount += 1
         if responseCount == 1 {
             await started.open()
             await release.wait()
         }
-        return ImageNetworkResponse(data: Data([0x01]), urlResponse: nil)
+        return NetworkResponse(data: Data([0x01]), urlResponse: nil)
     }
 }
 
-private actor FailingOncePresentationProvider: ImageNetworkProvider {
+private actor FailingOncePresentationClient: NetworkClient {
     private(set) var responseCount = 0
 
-    func request(for url: URL) -> ImageNetworkRequest {
-        ImageNetworkRequest(identity: .unique()) { [self] in
+    func request(for url: URL) -> NetworkRequest {
+        NetworkRequest(identity: .unique()) { [self] in
             try await response()
         }
     }
 
-    private func response() throws -> ImageNetworkResponse {
+    private func response() throws -> NetworkResponse {
         responseCount += 1
         if responseCount == 1 {
-            throw PresentationProviderError.expectedFailure
+            throw PresentationClientError.expectedFailure
         }
-        return ImageNetworkResponse(data: Data([0x01]), urlResponse: nil)
+        return NetworkResponse(data: Data([0x01]), urlResponse: nil)
     }
 }
 
-private enum PresentationProviderError: Error {
+private enum PresentationClientError: Error {
     case expectedFailure
 }
