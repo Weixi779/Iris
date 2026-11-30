@@ -3,6 +3,7 @@
 //  IrisTestSupport
 //
 //  Created by weixi on 2026/8/11.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 package actor TestGate {

@@ -3,6 +3,7 @@
 //  Iris
 //
 //  Created by weixi on 2026/9/28.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 /// Shares an in-flight operation for each key while allowing callers to cancel independently.

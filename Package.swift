@@ -4,6 +4,7 @@
 //  Iris
 //
 //  Created by weixi on 2026/8/2.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 import PackageDescription

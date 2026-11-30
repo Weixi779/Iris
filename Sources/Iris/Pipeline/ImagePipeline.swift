@@ -3,6 +3,7 @@
 //  Iris
 //
 //  Created by weixi on 2026/8/6.
+//  Copyright © 2026 Iris. All rights reserved.
 //
 
 import CoreGraphics
