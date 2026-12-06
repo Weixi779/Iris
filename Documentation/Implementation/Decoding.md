@@ -49,8 +49,10 @@ Pipeline 初始化时取得完整、有序的 Decoder 数组。自定义数组�
 
 ```text
 Data
-→ openSource
-→ ImageDescriptor
+→ CGImageSource.open
+→ ImageIODecodeInput
+→ 静图路径 / GIFAnimationDecoder / WebPAnimationDecoder
+→ ImageDescriptor 和可选的 ImageAnimation
 → oriented PixelSize
 → admission
 → ImageIO decode / thumbnail
@@ -76,7 +78,7 @@ ImageContainer
 
 `image` 始终可立即展示。非空的 `animation` 保存播放所需的元数据与 Reader 工厂。
 
-默认 Decoder 通过 `ImageIOAnimationFormat` 读取 GIF 与动态 WebP 的帧时长和循环次数，再构造 `ImageAnimation`。GIF 循环扩展给出额外重播次数，WebP 给出总播放次数，两者都转换为 `ImageAnimationRepetition`。
+默认 `ImageDecoder` 打开 ImageIO source 后判断一次动画格式，通过内部 `ImageIOAnimationDecoding` 把 `ImageIODecodeInput` 交给 GIF 或 WebP 解码器。输入包含数据、已打开的 source、帧数、解码尺寸和配置。两个解码器各自解释画布和循环规则，共用 ImageIO 属性读取和像素解码。GIF 支持 `NETSCAPE2.0` 与 `ANIMEXTS1.0`，两种扩展都给出额外重播次数。WebP 给出总播放次数。Decoder 将这些值转换为 `ImageAnimationRepetition`。
 
 内置 Reader 工厂捕获 encoded Data、Descriptor、pixel target 和 displayScale。每个消费者建立自己的 `AnimationFrameReader` actor，由它按需打开 `CGImageSource`。即时图片与所有帧采用同样的尺寸、准入和倍率。自定义 Decoder 可直接构造 `ImageAnimation` 并提供自己的 Reader 工厂。
 

@@ -65,60 +65,10 @@ public struct ImageDecoder: ImageDecoding {
         guard displayScale.isFinite, displayScale > 0 else {
             throw ImageDecodingError.invalidDisplayScale
         }
-        guard let (source, descriptor) = try Self.openSource(from: data) else {
-            return nil
-        }
-        let animation: ImageAnimation? = switch descriptor.animationKind {
-        case .none:
-            nil
-        case let .supported(format):
-            try format.makeAnimation(
-                data: data,
-                source: source,
-                descriptor: descriptor,
-                pixelTarget: pixelTarget,
-                displayScale: displayScale,
-                configuration: configuration,
-            )
-        case .unsupported:
-            throw ImageDecodingError.animatedImageSupportUnavailable
-        }
-        try Task.checkCancellation()
-        let decoded = try source.decodedImage(
-            at: 0,
-            descriptor: descriptor,
-            pixelTarget: pixelTarget,
-            configuration: configuration,
-        )
-        let image = platformImage(
-            from: decoded,
-            scale: displayScale,
-        )
-        try Task.checkCancellation()
-
-        return ImageContainer(image: image, animation: animation)
-    }
-}
-
-extension ImageDecoder {
-    static func openSource(
-        from data: Data,
-    ) throws -> (
-        source: CGImageSource,
-        descriptor: ImageDescriptor,
-    )? {
-        guard let source = CGImageSourceCreateWithData(
-            data as CFData,
-            [kCGImageSourceShouldCache: false] as CFDictionary,
-        ) else {
-            if ImageFormatProbe.recognizesRuntimeSupportedFormat(in: data) {
-                throw ImageDecodingError.corruptedData
-            }
-            return nil
-        }
-
-        guard let typeIdentifier = CGImageSourceGetType(source) as String? else {
-            if ImageFormatProbe.recognizesRuntimeSupportedFormat(in: data) {
+        guard let source = CGImageSource.open(data),
+              let typeIdentifier = CGImageSourceGetType(source) as String?
+        else {
+            guard !ImageFormatProbe.recognizesRuntimeSupportedFormat(in: data) else {
                 throw ImageDecodingError.corruptedData
             }
             return nil
@@ -131,24 +81,32 @@ extension ImageDecoder {
         guard frameCount > 0 else {
             throw ImageDecodingError.corruptedData
         }
+        guard !typeIdentifier.isEmpty else {
+            throw ImageDecodingError.invalidImageMetadata
+        }
 
-        let animationKind = ImageFormatProbe.animationKind(
+        let input = ImageIODecodeInput(
+            data: data,
+            source: source,
+            frameCount: frameCount,
+            geometry: DecodeGeometry(pixelTarget: pixelTarget, displayScale: displayScale),
+            configuration: configuration,
+        )
+        let decoder: any ImageIOAnimationDecoding
+        switch ImageFormatProbe.animationKind(
             typeIdentifier: typeIdentifier,
             frameCount: frameCount,
-        )
-        let descriptor = if animationKind == .supported(.gif) {
-            try ImageDescriptor(
-                gifData: data,
-                typeIdentifier: typeIdentifier,
-                frameCount: frameCount,
-            )
-        } else {
-            try ImageDescriptor(
-                source: source,
-                typeIdentifier: typeIdentifier,
-                frameCount: frameCount,
-            )
+        ) {
+        case .none:
+            let descriptor = try ImageDescriptor(source: source, frameCount: frameCount)
+            return try input.decodedContainer(descriptor: descriptor)
+        case .gif:
+            decoder = GIFAnimationDecoder()
+        case .webP:
+            decoder = WebPAnimationDecoder()
+        case .unsupported:
+            throw ImageDecodingError.animatedImageSupportUnavailable
         }
-        return (source, descriptor)
+        return try decoder.decode(input)
     }
 }

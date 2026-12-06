@@ -13,7 +13,8 @@ import UniformTypeIdentifiers
 enum ImageFormatProbe {
     enum AnimationKind: Equatable {
         case none
-        case supported(ImageIOAnimationFormat)
+        case gif
+        case webP
         case unsupported
     }
 
@@ -34,23 +35,18 @@ enum ImageFormatProbe {
         guard frameCount > 1 else {
             return .none
         }
-        if typeIdentifier == UTType.gif.identifier
-            || UTType(typeIdentifier)?.conforms(to: .gif) == true {
-            return .supported(.gif)
+        switch typeIdentifier {
+        case UTType.gif.identifier:
+            return .gif
+        case UTType.webP.identifier:
+            return .webP
+        case "public.png", "public.heics", "public.avis":
+            // APNG shares the PNG UTI. Multiple pages of TIFF or PDF are
+            // still images, so only known animation formats are rejected.
+            return .unsupported
+        default:
+            return UTType(typeIdentifier)?.conforms(to: .gif) == true ? .gif : .none
         }
-        if typeIdentifier == UTType.webP.identifier {
-            return .supported(.webP)
-        }
-
-        // A count greater than one can also mean pages (PDF/TIFF), which are
-        // not animations. Only formats whose extra images carry animation
-        // semantics are rejected until their animation decoding is implemented.
-        let animatedTypeIdentifiers: Set<String> = [
-            "public.png", // APNG at runtime still reports the PNG UTI.
-            "public.heics",
-            "public.avis",
-        ]
-        return animatedTypeIdentifiers.contains(typeIdentifier) ? .unsupported : .none
     }
 
     private static func family(for bytes: [UInt8]) -> Family? {

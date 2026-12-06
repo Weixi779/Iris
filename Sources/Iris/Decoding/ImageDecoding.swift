@@ -42,3 +42,17 @@ public enum ImageDecodingError: Error, Equatable, Sendable {
     case platformImageCreationFailed
     case animatedImageSupportUnavailable
 }
+
+struct DecodeGeometry: Hashable, Sendable {
+    let pixelTarget: PixelSize?
+    let displayScale: CGFloat
+
+    init(pixelTarget: PixelSize?, displayScale: CGFloat) {
+        self.pixelTarget = pixelTarget
+        self.displayScale = displayScale
+    }
+
+    init(_ request: ImageRequest) {
+        self.init(pixelTarget: request.pixelTarget, displayScale: request.displayScale)
+    }
+}

@@ -10,17 +10,9 @@ import Foundation
 import ImageIO
 
 struct ImageDescriptor: Sendable {
-    let typeIdentifier: String
     let frameCount: Int
     let pixelSize: PixelSize
     let orientation: UInt32
-
-    var animationKind: ImageFormatProbe.AnimationKind {
-        ImageFormatProbe.animationKind(
-            typeIdentifier: typeIdentifier,
-            frameCount: frameCount,
-        )
-    }
 
     var orientedPixelSize: PixelSize {
         guard (5 ... 8).contains(orientation) else { return pixelSize }
@@ -28,13 +20,11 @@ struct ImageDescriptor: Sendable {
     }
 
     init(
-        typeIdentifier: String,
         frameCount: Int,
         pixelSize: PixelSize,
         orientation: UInt32,
     ) throws {
-        guard !typeIdentifier.isEmpty,
-              frameCount > 0,
+        guard frameCount > 0,
               pixelSize.width > 0,
               pixelSize.height > 0,
               (1 ... 8).contains(orientation)
@@ -42,7 +32,6 @@ struct ImageDescriptor: Sendable {
             throw ImageDecodingError.invalidImageMetadata
         }
 
-        self.typeIdentifier = typeIdentifier
         self.frameCount = frameCount
         self.pixelSize = pixelSize
         self.orientation = orientation
@@ -50,13 +39,11 @@ struct ImageDescriptor: Sendable {
 
     init(
         source: CGImageSource,
-        typeIdentifier: String,
         frameCount: Int,
-        index: Int = 0,
     ) throws {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(
             source,
-            index,
+            0,
             nil,
         ) as? [CFString: Any],
             let width = Self.positiveInteger(properties[kCGImagePropertyPixelWidth]),
@@ -71,34 +58,9 @@ struct ImageDescriptor: Sendable {
         }
 
         try self.init(
-            typeIdentifier: typeIdentifier,
             frameCount: frameCount,
             pixelSize: PixelSize(validWidth: width, height: height),
             orientation: UInt32(orientation),
-        )
-    }
-
-    init(
-        gifData data: Data,
-        typeIdentifier: String,
-        frameCount: Int,
-    ) throws {
-        guard data.count >= 10 else {
-            throw ImageDecodingError.corruptedData
-        }
-        let width = UInt64(data[data.startIndex + 6])
-            | (UInt64(data[data.startIndex + 7]) << 8)
-        let height = UInt64(data[data.startIndex + 8])
-            | (UInt64(data[data.startIndex + 9]) << 8)
-        guard width > 0, height > 0 else {
-            throw ImageDecodingError.invalidImageMetadata
-        }
-
-        try self.init(
-            typeIdentifier: typeIdentifier,
-            frameCount: frameCount,
-            pixelSize: PixelSize(validWidth: width, height: height),
-            orientation: 1,
         )
     }
 

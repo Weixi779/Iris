@@ -101,13 +101,3 @@ actor NetworkImageResources {
         resource.download?.cancel()
     }
 }
-
-struct DecodeGeometry: Hashable, Sendable {
-    let pixelTarget: PixelSize?
-    let displayScale: CGFloat
-
-    init(_ request: ImageRequest) {
-        pixelTarget = request.pixelTarget
-        displayScale = request.displayScale
-    }
-}

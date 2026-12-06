@@ -13,8 +13,7 @@ import ImageIO
 actor AnimationFrameReader: ImageFrameReader {
     private let data: Data
     private let descriptor: ImageDescriptor
-    private let pixelTarget: PixelSize?
-    private let displayScale: CGFloat
+    private let geometry: DecodeGeometry
     private let configuration: ImageDecoderConfiguration
 
     private var source: CGImageSource?
@@ -22,14 +21,12 @@ actor AnimationFrameReader: ImageFrameReader {
     init(
         data: Data,
         descriptor: ImageDescriptor,
-        pixelTarget: PixelSize?,
-        displayScale: CGFloat,
+        geometry: DecodeGeometry,
         configuration: ImageDecoderConfiguration,
     ) {
         self.data = data
         self.descriptor = descriptor
-        self.pixelTarget = pixelTarget
-        self.displayScale = displayScale
+        self.geometry = geometry
         self.configuration = configuration
     }
 
@@ -47,7 +44,7 @@ actor AnimationFrameReader: ImageFrameReader {
         let decoded = try source.decodedImage(
             at: index,
             descriptor: descriptor,
-            pixelTarget: pixelTarget,
+            pixelTarget: geometry.pixelTarget,
             configuration: configuration,
         )
         try Task.checkCancellation()
@@ -57,14 +54,14 @@ actor AnimationFrameReader: ImageFrameReader {
         let detached = try detachedFrame(decoded)
         try Task.checkCancellation()
 
-        return platformImage(from: detached, scale: displayScale)
+        return platformImage(from: detached, scale: geometry.displayScale)
     }
 
     private func imageSource() throws -> CGImageSource {
         if let source { return source }
-        guard let (source, reopenedDescriptor) = try ImageDecoder.openSource(from: data),
-              reopenedDescriptor.frameCount == descriptor.frameCount,
-              reopenedDescriptor.typeIdentifier == descriptor.typeIdentifier
+        guard let source = CGImageSource.open(data),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetCount(source) == descriptor.frameCount
         else {
             throw ImageDecodingError.corruptedData
         }

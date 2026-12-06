@@ -479,6 +479,19 @@ struct ImageIOAnimationDecodingTests {
         #expect(source.repetition == expected)
     }
 
+    @Test("The GIF decoder preserves repetition from ANIMEXTS1.0")
+    func animExtsRepetition() async throws {
+        var data = try TestImageFactory.animatedGIF(rawLoopCount: 2)
+        let identifier = try #require(data.range(of: Data("NETSCAPE2.0".utf8)))
+        data.replaceSubrange(identifier, with: "ANIMEXTS1.0".utf8)
+
+        let container = try await decodedContainer(
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
+        )
+        let animation = try #require(container.animation)
+        #expect(animation.repetition == .finite(additionalRepeatCount: 2))
+    }
+
     @Test("Each consumer receives an independent frame reader")
     func independentFrameReaders() async throws {
         let data = try TestImageFactory.animatedGIF()

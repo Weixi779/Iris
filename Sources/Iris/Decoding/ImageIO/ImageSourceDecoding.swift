@@ -10,7 +10,38 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+struct ImageIODecodeInput {
+    let data: Data
+    let source: CGImageSource
+    let frameCount: Int
+    let geometry: DecodeGeometry
+    let configuration: ImageDecoderConfiguration
+
+    func decodedContainer(
+        descriptor: ImageDescriptor,
+        animation: ImageAnimation? = nil,
+    ) throws -> ImageContainer {
+        try Task.checkCancellation()
+        let decoded = try source.decodedImage(
+            at: 0,
+            descriptor: descriptor,
+            pixelTarget: geometry.pixelTarget,
+            configuration: configuration,
+        )
+        let image = platformImage(from: decoded, scale: geometry.displayScale)
+        try Task.checkCancellation()
+        return ImageContainer(image: image, animation: animation)
+    }
+}
+
 extension CGImageSource {
+    static func open(_ data: Data) -> CGImageSource? {
+        CGImageSourceCreateWithData(
+            data as CFData,
+            [kCGImageSourceShouldCache: false] as CFDictionary,
+        )
+    }
+
     func decodedImage(
         at index: Int,
         descriptor: ImageDescriptor,
