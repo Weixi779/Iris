@@ -8,6 +8,7 @@
 
 import Foundation
 import Iris
+import Synchronization
 
 #if canImport(UIKit)
 import UIKit
@@ -15,26 +16,29 @@ import UIKit
 import AppKit
 #endif
 
-final class DefaultImageMemoryStore: ImageStoring, @unchecked Sendable {
+final class DefaultImageMemoryStore: ImageStoring {
     private struct Entry: Sendable {
         let image: PlatformImage
         let byteCost: Int
     }
 
+    private struct State {
+        var entries: [ImageCacheKey<String>: Entry] = [:]
+        var recency = CacheRecency<ImageCacheKey<String>>()
+        var usage = 0
+    }
+
     private let byteLimit: Int
-    private let lock = NSLock()
-    private var entries: [ImageCacheKey<String>: Entry] = [:]
-    private var recency = CacheRecency<ImageCacheKey<String>>()
-    private var usage = 0
+    private let state = Mutex(State())
 
     init(byteLimit: Int) {
         self.byteLimit = byteLimit
     }
 
     func value(for key: ImageCacheKey<String>) -> PlatformImage? {
-        lock.withLock {
-            guard let entry = entries[key] else { return nil }
-            recency.touch(key)
+        state.withLock { state in
+            guard let entry = state.entries[key] else { return nil }
+            state.recency.touch(key)
             return entry.image
         }
     }
@@ -42,22 +46,22 @@ final class DefaultImageMemoryStore: ImageStoring, @unchecked Sendable {
     func insert(_ image: PlatformImage, for key: ImageCacheKey<String>) {
         guard let byteCost = Self.bitmapCost(of: image), byteCost > 0,
               byteCost <= byteLimit else { return }
-        let retired = lock.withLock {
+        let retired = state.withLock { state in
             var retired: [Entry] = []
-            if let previous = entries.removeValue(forKey: key) {
-                usage -= previous.byteCost
-                recency.remove(key)
+            if let previous = state.entries.removeValue(forKey: key) {
+                state.usage -= previous.byteCost
+                state.recency.remove(key)
                 retired.append(previous)
             }
-            while usage > byteLimit - byteCost, let oldest = recency.oldest {
-                let victim = entries.removeValue(forKey: oldest)!
-                recency.remove(oldest)
-                usage -= victim.byteCost
+            while state.usage > byteLimit - byteCost, let oldest = state.recency.oldest {
+                let victim = state.entries.removeValue(forKey: oldest)!
+                state.recency.remove(oldest)
+                state.usage -= victim.byteCost
                 retired.append(victim)
             }
-            entries[key] = Entry(image: image, byteCost: byteCost)
-            recency.touch(key)
-            usage += byteCost
+            state.entries[key] = Entry(image: image, byteCost: byteCost)
+            state.recency.touch(key)
+            state.usage += byteCost
             return retired
         }
         // Release images after unlocking, including custom image subclasses.
@@ -65,21 +69,19 @@ final class DefaultImageMemoryStore: ImageStoring, @unchecked Sendable {
     }
 
     func removeValue(for key: ImageCacheKey<String>) {
-        let retired = lock.withLock {
-            let entry = entries.removeValue(forKey: key)
-            recency.remove(key)
-            usage -= entry?.byteCost ?? 0
+        let retired = state.withLock { state in
+            let entry = state.entries.removeValue(forKey: key)
+            state.recency.remove(key)
+            state.usage -= entry?.byteCost ?? 0
             return entry
         }
         withExtendedLifetime(retired) {}
     }
 
     func removeAll() {
-        let retired = lock.withLock {
-            let retired = entries
-            entries = [:]
-            recency = CacheRecency()
-            usage = 0
+        let retired = state.withLock { state in
+            let retired = state.entries
+            state = State()
             return retired
         }
         withExtendedLifetime(retired) {}

@@ -1,6 +1,6 @@
 # Iris
 
-Iris 是一个面向 Swift 6.2 的 Apple 平台网络图片库。它使用 async/await、
+Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async/await、
 结构化并发与 Sendable 构建 cache-first 图片 Pipeline，并将缓存、通用展示和
 动画播放拆成可独立选择的 Swift Package 产品。
 
@@ -21,12 +21,12 @@ Iris 是一个面向 Swift 6.2 的 Apple 平台网络图片库。它使用 async
 
 ## 要求
 
-- Swift 6.2+
-- iOS 16+
-- macOS 13+
-- tvOS 16+
-- watchOS 9+
-- visionOS 1+
+- Swift 6.4+（Xcode 27+）
+- iOS 18+
+- macOS 15+
+- tvOS 18+
+- watchOS 11+
+- visionOS 2+
 
 SwiftUI 展示支持上述全部平台；UIKit 展示支持 iOS、tvOS 和 visionOS。
 

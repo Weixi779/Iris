@@ -93,11 +93,11 @@ private struct AnimatedNetworkImageContent: View {
     var body: some View {
         TimelineView(.animation(paused: !model.requiresTicks)) { context in
             NetworkImagePlatformView(image: model.image)
-                .networkImageOnChange(of: context.date) { _ in
+                .onChange(of: context.date) {
                     model.tick()
                 }
         }
-        .networkImageOnChange(of: playsAnimation) { _ in
+        .onChange(of: playsAnimation) {
             updatePlayback()
         }
         .onAppear {
@@ -108,7 +108,7 @@ private struct AnimatedNetworkImageContent: View {
             isVisible = false
             updatePlayback()
         }
-        .networkImageOnChange(of: scenePhase) { _ in
+        .onChange(of: scenePhase) {
             updatePlayback()
         }
     }
@@ -118,30 +118,6 @@ private struct AnimatedNetworkImageContent: View {
             isPlayRequested: playsAnimation,
             isActive: isVisible && scenePhase == .active,
         )
-    }
-}
-
-@MainActor
-private extension View {
-    @ViewBuilder
-    func networkImageOnChange<Value: Equatable>(
-        of value: Value,
-        perform action: @escaping (Value) -> Void,
-    ) -> some View {
-        if #available(
-            iOS 17.0,
-            macOS 14.0,
-            tvOS 17.0,
-            watchOS 10.0,
-            visionOS 1.0,
-            *
-        ) {
-            onChange(of: value) { _, newValue in
-                action(newValue)
-            }
-        } else {
-            onChange(of: value, perform: action)
-        }
     }
 }
 

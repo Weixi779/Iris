@@ -72,20 +72,6 @@ public final class NetworkImageView: UIView {
         }
     }
 
-    @available(iOS, deprecated: 17.0)
-    @available(tvOS, deprecated: 17.0)
-    public override func traitCollectionDidChange(
-        _ previousTraitCollection: UITraitCollection?,
-    ) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        guard previousTraitCollection?.displayScale != traitCollection.displayScale else {
-            return
-        }
-        if #unavailable(iOS 17.0, tvOS 17.0, visionOS 1.0) {
-            resolveURLIntentIfNeeded()
-        }
-    }
-
     /// Resolves a URL intent using this view's current trait display scale.
     public func setImage(
         with url: URL?,
@@ -134,11 +120,9 @@ public final class NetworkImageView: UIView {
     }
 
     private func observeDisplayScale() {
-        if #available(iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
-            registerForTraitChanges([UITraitDisplayScale.self]) {
-                (view: NetworkImageView, _: UITraitCollection) in
-                view.resolveURLIntentIfNeeded()
-            }
+        registerForTraitChanges([UITraitDisplayScale.self]) {
+            (view: NetworkImageView, _: UITraitCollection) in
+            view.resolveURLIntentIfNeeded()
         }
     }
 

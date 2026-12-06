@@ -8,7 +8,7 @@
 
 import Foundation
 
-public struct ImageContainer: @unchecked Sendable {
+public struct ImageContainer: Sendable {
     public let image: PlatformImage
     public let animation: ImageAnimation
 
@@ -29,7 +29,7 @@ public enum ImageAnimationRepetition: Hashable, Sendable {
 }
 
 /// A decoded platform image for one animation frame.
-public struct ImageAnimationFrame: @unchecked Sendable {
+public struct ImageAnimationFrame: Sendable {
     public let image: PlatformImage
 
     public init(image: PlatformImage) {

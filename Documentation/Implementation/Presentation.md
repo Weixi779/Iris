@@ -48,7 +48,7 @@ public extension ImageAnimationSource {
     func estimatedDecodedByteCount(at index: Int) -> Int? { nil }
 }
 
-public struct ImageAnimationFrame: @unchecked Sendable {
+public struct ImageAnimationFrame: Sendable {
     public let image: PlatformImage
 
     public init(image: PlatformImage) {
@@ -69,7 +69,7 @@ public protocol ImageAnimationSession: Actor {
 - duration 从 Frame 移到 Source，避免 Timeline metadata 与帧返回值形成两套真相；
 - `estimatedDecodedByteCount(at:)` 只在有效 index 上调用；非空值必须大于零，否则 `AnyImageAnimationSource` 构造失败，`nil` 表示无法可靠估算；后续查询只读取 snapshot，不再调用底层 Source；
 - cost 是预取调度与保留的启发式预算，不是资源安全上限；真正的像素准入仍由 Decoder policy 负责；
-- `ImageAnimationFrame` 保留为 `@unchecked Sendable` 的跨 Actor 图片交付边界，不再承载时间线或预取政策；
+- `ImageAnimationFrame` 是跨 Actor 交付已解码图片的 `Sendable` 值；
 - GIF Source 在构造时只读取所有帧 metadata，像素仍由每个 Session 按需解码；默认 GIF cost 使用归一化输出画布的 `width × height × 4` 估算每帧保留的 RGBA raster bytes，算术无法安全表达时返回 `nil`；它不估算解码期间的瞬时峰值；
 - `container.image` 是立即可展示图片，但公共合同不保证它等于动画第零帧，因此正式播放仍必须向 Session 请求 frame 0。
 

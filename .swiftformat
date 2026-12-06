@@ -1,6 +1,6 @@
 # 与 Package.swift 中的 Swift 工具版本和语言模式保持一致。
 --min-version 0.61.0
---swift-version 6.2
+--swift-version 6.4
 --language-mode 6
 --rules consecutiveBlankLines,indent,linebreakAtEndOfFile,linebreaks,spaceAroundOperators,trailingCommas,trailingSpace,wrapArguments
 
