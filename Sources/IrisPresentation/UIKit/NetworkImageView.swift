@@ -25,9 +25,11 @@ public final class NetworkImageView: UIView {
     }
 
     private let binding: NetworkImageBinding
-    private let renderedContentView: UIView
+    private let placeholderView: UIView?
+    private let failureView: (@MainActor (any Error, (@MainActor () -> Void)?) -> UIView)?
 
     private var input = Input.none
+    private var overlayView: UIView?
 
     /// Creates a host with Iris's static image renderer.
     public convenience init(pipeline: ImagePipeline) {
@@ -40,9 +42,21 @@ public final class NetworkImageView: UIView {
     /// Creates a host with a caller-selected renderer.
     ///
     /// A renderer's `contentView` can be installed in only one host at a time.
+    public convenience init(
+        pipeline: ImagePipeline,
+        renderer: some ImageViewRendering,
+    ) {
+        self.init(pipeline: pipeline, renderer: renderer, placeholderView: nil)
+    }
+
+    /// Presents the caller's placeholder and failure views within the host's bounds.
+    /// The failure builder receives a retry action for a failed resolved request.
+    /// The placeholder and failure views belong to this host while installed.
     public init(
         pipeline: ImagePipeline,
         renderer: some ImageViewRendering,
+        placeholderView: UIView?,
+        failureView: (@MainActor (any Error, (@MainActor () -> Void)?) -> UIView)? = nil,
     ) {
         let contentView = renderer.contentView
         precondition(
@@ -53,10 +67,13 @@ public final class NetworkImageView: UIView {
             pipeline: pipeline,
             renderer: renderer,
         )
-        renderedContentView = contentView
+        self.placeholderView = placeholderView
+        self.failureView = failureView
         super.init(frame: .zero)
 
-        setupUI()
+        installSubview(contentView)
+        binding.onStateChange = { [weak self] in self?.updatePresentation() }
+        updatePresentation()
         observeDisplayScale()
     }
 
@@ -108,14 +125,43 @@ public final class NetworkImageView: UIView {
         binding.reset()
     }
 
-    private func setupUI() {
-        renderedContentView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(renderedContentView)
+    private func updatePresentation() {
+        switch binding.executionState {
+        case .idle, .loading, .cancelled:
+            showOverlay(placeholderView)
+        case .loaded:
+            showOverlay(nil)
+        case let .failed(failure):
+            let view = failureView?(failure.error, failure.retry)
+            // A caller can synchronously replace or retry the request in the builder.
+            guard case let .failed(current) = binding.executionState, current === failure else { return }
+            showOverlay(view)
+        }
+    }
+
+    private func showOverlay(_ view: UIView?) {
+        guard overlayView !== view else { return }
+        let previous = overlayView
+        overlayView = view
+        previous?.removeFromSuperview()
+        guard let view, overlayView === view else { return }
+        precondition(view.superview == nil, "An overlay view can only belong to one host at a time.")
+        installSubview(view)
+        // UIKit can deliver a view's move callbacks before it finishes attaching the view.
+        if overlayView !== view, view.superview === self {
+            view.removeFromSuperview()
+        }
+    }
+
+    private func installSubview(_ view: UIView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        guard view.superview === self else { return }
         NSLayoutConstraint.activate([
-            renderedContentView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            renderedContentView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            renderedContentView.topAnchor.constraint(equalTo: topAnchor),
-            renderedContentView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -132,7 +178,7 @@ public final class NetworkImageView: UIView {
         guard case let .url(intent) = input else { return }
         guard window != nil else {
             if clearWhenDetached {
-                binding.deferResolution()
+                binding.reset()
             }
             return
         }
@@ -142,10 +188,8 @@ public final class NetworkImageView: UIView {
             target: intent.target,
             displayScale: traitCollection.displayScale,
         ) {
-        case .none:
+        case .none, .deferred:
             binding.reset()
-        case .deferred:
-            binding.deferResolution()
         case let .resolved(request):
             binding.setImage(request)
         case let .failed(error):

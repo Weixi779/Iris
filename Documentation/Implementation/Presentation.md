@@ -230,7 +230,7 @@ new request
 - UIKit 在 resolved Request 改变，或 canceled/failed 的相同 Request 再次设置时创建新 Token；`nil` 代表 reset；
 - SwiftUI 使用 resolved Identity 和显式重试标识控制 `.task(id:)`，Loader 内仍保留 Token 作为最终迟到结果门禁。离开视图会使未完成的 execution 和已有的重试动作失效，再次出现时，同 Identity 的失败或取消请求可以重启；
 - 新 execution 启动前清空旧展示。UIKit 调用 Renderer 的 `reset()`。SwiftUI 清空 Loader 的 Container，使旧 content 退出层级并显示调用方提供的占位。animated Renderer 随旧 content 释放自己的 Model 和 Player；
-- UIKit 可通过再次 `setImage` 重试失败的同一 Request。SwiftUI 的失败内容由调用方提供，已经解析的请求失败时同时提供一个绑定该失败的重试动作。动作触发后沿用同一 resolved Request，恢复占位并重新执行原有的 view task。请求解析失败时只提供错误，取消时显示占位；
+- UIKit 和 SwiftUI 都把失败内容交给调用方。已经解析的请求失败时，重试动作绑定该次失败，首次调用后恢复占位并执行同一 resolved Request。UIKit 由 Binding 启动新 Task，SwiftUI 重新执行原有的 view task。解析失败时只提供错误，取消时显示占位。
 - `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task 并失效 Token，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
 - `reset()` / `setImage(nil)` 取消 execution、reset Renderer，并清除 requested Identity、错误与当前图片；animated Renderer 同步停止并释放自己的 Player；
 - Pipeline 在 Host 生命周期内不变；Client 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
@@ -238,7 +238,8 @@ new request
 - 单个 UI Consumer 取消只取消自己的 Pipeline 等待，Pipeline 仍按 KeyedTaskCoalescer 合同保护其他 Consumer；
 - `IrisPresentation` 不把请求失败伪装成 poster，也不在失败后自行 Retry。
 
-SwiftUI 保留默认空内容，调用方可以提供占位和失败内容。封面尺寸由调用方的布局决定，成功内容仍由 Renderer 展示。
+调用方可以提供占位和失败内容。封面尺寸由调用方的布局决定，成功内容仍由 Renderer 展示。UIKit Host 在 Renderer 之上安装占位或失败视图，同一时刻保留一层。
+UIKit 列表在 `willDisplay` 绑定当前请求，在 `didEndDisplaying` 和 `prepareForReuse` 调用 `reset()`，使旧加载和重试动作一同失效。
 
 ## 默认展示与动画接管
 
@@ -486,5 +487,5 @@ IrisPresentation / IrisAnimation UIKit、SwiftUI：
 - Core 强制执行 Reduce Motion；
 - 全帧预解、公开 Frame Cache strategy 或通用播放 Event；
 - 视频、渐进式动画数据 Provider、同步播放组或 seek API；
-- UIKit 的可自定义占位和失败内容、自动重试、transition、progress 与自动 View 尺寸测量；
+- 自动重试、transition、progress 与自动 View 尺寸测量；
 - UIImage/NSImage subclass、associated-object 动画语义或全局 Coder Registry；

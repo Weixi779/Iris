@@ -151,7 +151,39 @@ struct AnimatedRemoteCover: View {
 调用方提供占位和失败内容，`NetworkImage` 提供同一请求的重试动作。URL 为空、等待有效的展示环境或加载中时显示占位。
 请求解析失败时，失败内容收到错误，重试动作为 `nil`。加载成功后，Renderer 收到完整的 `ImageContainer`。
 
-UIKit 可使用 `NetworkImageView`，并通过 `AnimatedImageViewRenderer` 选择动画播放。
+## UIKit
+
+每个 cell 装配自己的 `NetworkImageView`，用 Auto Layout 固定为 80 × 80 pt。
+静图、GIF 和动态 WebP 使用同一个 Renderer。
+
+```swift
+let renderer = AnimatedImageViewRenderer()
+renderer.imageView.contentMode = .scaleAspectFill
+
+let placeholder = UIImageView(image: UIImage(systemName: "photo"))
+placeholder.contentMode = .center
+
+let cover = NetworkImageView(
+    pipeline: imagePipeline,
+    renderer: renderer,
+    placeholderView: placeholder
+) { _, retry in
+    if let retry {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = "重试"
+        return UIButton(configuration: configuration, primaryAction: UIAction { _ in retry() })
+    }
+    let label = UILabel()
+    label.text = "封面不可用"
+    label.textAlignment = .center
+    return label
+}
+cover.clipsToBounds = true
+```
+
+在 `willDisplay` 用当前 item 的 URL 调 `cover.setImage(with:target:)`，`target` 为 80 × 80 pt。
+可见 cell 换 URL 时重新绑定。`didEndDisplaying` 和 `prepareForReuse` 都调用 `cover.reset()`，
+同时结束旧的加载、重试动作和动画播放。失败视图的 `retry` 只对该次失败有效，尺寸解析错误时为 `nil`。
 
 ## Cache
 
