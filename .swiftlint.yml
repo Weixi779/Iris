@@ -24,3 +24,4 @@ excluded:
   - "**/.swiftpm"
   - "**/DerivedData"
   - .codegraph
+  - .references

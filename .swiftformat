@@ -17,4 +17,4 @@
 --wrap-collections disabled
 --trailing-commas always
 
---exclude **/.build,**/.swiftpm,**/DerivedData,.codegraph
+--exclude **/.build,**/.swiftpm,**/DerivedData,.codegraph,.references

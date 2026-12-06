@@ -67,3 +67,6 @@ fastlane/test_output
 
 # CodeGraph runtime state (keep .codegraph/.gitignore tracked)
 .codegraph/daemon.*
+
+# Local reference repositories
+.references/
