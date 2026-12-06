@@ -16,18 +16,29 @@ public final class ImageAnimationFramePool {
     final class Playback {
         fileprivate let tasks = InFlightTasks<Int, PlatformImage>()
         fileprivate var identity: ImageAnimationIdentityToken?
-        fileprivate let retainsFrames: Bool
+        fileprivate var retainsFrames = false
         fileprivate var playerCount = 1
+        fileprivate let order: Int
+        fileprivate var frameByteCounts: [Int]
+        fileprivate var wholeByteCount: Int?
 
-        fileprivate init(identity: ImageAnimationIdentityToken, retainsFrames: Bool) {
+        fileprivate init(identity: ImageAnimationIdentityToken, order: Int, frameByteCounts: [Int]) {
             self.identity = identity
-            self.retainsFrames = retainsFrames
+            self.order = order
+            self.frameByteCounts = frameByteCounts
+            wholeByteCount = frameByteCounts.isEmpty ? nil : frameByteCounts.reduce(0, +)
         }
-    }
 
-    private struct FrameKey: Hashable {
-        let animation: ObjectIdentifier
-        let index: Int
+        fileprivate func recordByteCount(_ cost: Int, at index: Int) -> Bool {
+            guard let wholeByteCount,
+                  frameByteCounts.indices.contains(index),
+                  cost != frameByteCounts[index]
+            else { return false }
+            let (total, overflow) = (wholeByteCount - frameByteCounts[index]).addingReportingOverflow(cost)
+            frameByteCounts[index] = cost
+            self.wholeByteCount = overflow ? nil : total
+            return true
+        }
     }
 
     private struct RetainedFrame {
@@ -38,9 +49,13 @@ public final class ImageAnimationFramePool {
     private final class RetainedAnimation {
         weak var identity: ImageAnimationIdentityToken?
         var frames: [Int: RetainedFrame] = [:]
+        let order: Int
+        var wholeByteCount: Int
 
-        init(identity: ImageAnimationIdentityToken) {
+        init(identity: ImageAnimationIdentityToken, order: Int, wholeByteCount: Int) {
             self.identity = identity
+            self.order = order
+            self.wholeByteCount = wholeByteCount
         }
     }
 
@@ -49,7 +64,7 @@ public final class ImageAnimationFramePool {
     private var playbacks: [ObjectIdentifier: Playback] = [:]
     private var retainedAnimations: [ObjectIdentifier: RetainedAnimation] = [:]
     private var idleAnimations: Set<ObjectIdentifier> = []
-    private var recency = CacheRecency<FrameKey>()
+    private var nextPlaybackOrder = 0
     private(set) var retainedByteCount = 0
 
     /// Share a pool across renderers to coalesce their requests for the same frame.
@@ -76,9 +91,21 @@ public final class ImageAnimationFramePool {
             return playback
         }
 
-        let playback = Playback(identity: animation.identityToken, retainsFrames: fitsInBudget(animation))
+        let playback = Playback(
+            identity: animation.identityToken,
+            order: nextPlaybackOrder,
+            frameByteCounts: estimatedFrameByteCounts(animation),
+        )
+        nextPlaybackOrder += 1
+        if let retained = retainedAnimations[identity] {
+            for (index, frame) in retained.frames {
+                _ = playback.recordByteCount(frame.byteCount, at: index)
+            }
+            retained.wholeByteCount = playback.wholeByteCount ?? Int.max
+        }
         playbacks[identity] = playback
         idleAnimations.remove(identity)
+        selectActiveAnimations()
         return playback
     }
 
@@ -93,6 +120,7 @@ public final class ImageAnimationFramePool {
             idleAnimations.insert(animation)
         }
         playback.tasks.cancelAll()
+        selectActiveAnimations()
     }
 
     func frame(
@@ -106,7 +134,6 @@ public final class ImageAnimationFramePool {
         guard let animation = playback.identity.map(ObjectIdentifier.init) else { throw CancellationError() }
 
         if let frame = retainedAnimations[animation]?.frames[index] {
-            recency.touch(FrameKey(animation: animation, index: index))
             return frame.image
         }
 
@@ -135,67 +162,95 @@ public final class ImageAnimationFramePool {
         }
 
         guard playback.tasks.finish(execution, for: index, with: result),
-              playback.retainsFrames,
+              byteLimit > 0,
               let identity = playback.identity,
-              case let .success(frame) = result
+              playback.frameByteCounts.indices.contains(index),
+              case let .success(frame) = result,
+              let cost = frame.rasterByteCount,
+              cost > 0
         else { return }
 
-        retain(frame, at: index, for: identity)
-    }
-
-    private func fitsInBudget(_ animation: ImageAnimation) -> Bool {
-        var remaining = byteLimit
-        for index in 0 ..< animation.frameCount {
-            guard let cost = animation.estimatedDecodedByteCount(at: index), cost <= remaining else {
-                return false
-            }
-            remaining -= cost
+        let key = ObjectIdentifier(identity)
+        // Actual bitmap strides can change which complete animations fit.
+        if playback.recordByteCount(cost, at: index) {
+            retainedAnimations[key]?.wholeByteCount = playback.wholeByteCount ?? Int.max
+            selectActiveAnimations()
         }
-        return true
-    }
-
-    private func retain(_ image: PlatformImage, at index: Int, for identity: ImageAnimationIdentityToken) {
-        guard let cost = image.rasterByteCount, cost > 0, cost <= byteLimit else { return }
+        guard playback.retainsFrames,
+              let wholeByteCount = playback.wholeByteCount,
+              retainedAnimations[key]?.frames[index] == nil
+        else { return }
 
         discardExpiredAnimations()
-        makeRoom(for: cost)
-        let animation = ObjectIdentifier(identity)
-        let retained = retainedAnimations[animation] ?? RetainedAnimation(identity: identity)
-        retained.frames[index] = RetainedFrame(image: image, byteCount: cost)
-        retainedAnimations[animation] = retained
-        recency.touch(FrameKey(animation: animation, index: index))
+        guard makeRoom(for: cost) else { return }
+        let retained = retainedAnimations[key] ?? RetainedAnimation(
+            identity: identity,
+            order: playback.order,
+            wholeByteCount: wholeByteCount,
+        )
+        retained.frames[index] = RetainedFrame(image: frame, byteCount: cost)
+        retainedAnimations[key] = retained
         retainedByteCount += cost
     }
 
-    private func makeRoom(for cost: Int) {
-        let remaining = byteLimit - cost
-        var candidate = recency.oldest
-        while retainedByteCount > remaining, !idleAnimations.isEmpty, let key = candidate {
-            candidate = recency.next(after: key)
-            if idleAnimations.contains(key.animation) { removeFrame(for: key) }
+    private func estimatedFrameByteCounts(_ animation: ImageAnimation) -> [Int] {
+        var remaining = byteLimit
+        var costs: [Int] = []
+        for index in 0 ..< animation.frameCount {
+            guard let cost = animation.estimatedDecodedByteCount(at: index), cost <= remaining else { return [] }
+            costs.append(cost)
+            remaining -= cost
         }
-        while retainedByteCount > remaining, let oldest = recency.oldest {
-            removeFrame(for: oldest)
-        }
+        return costs
     }
 
-    private func discardExpiredAnimations() {
-        for animation in idleAnimations {
-            guard let retained = retainedAnimations[animation], retained.identity == nil else { continue }
-            for index in retained.frames.keys {
-                removeFrame(for: FrameKey(animation: animation, index: index))
+    private func selectActiveAnimations() {
+        let candidates = playbacks.values.sorted { lhs, rhs in
+            let left = lhs.wholeByteCount ?? Int.max
+            let right = rhs.wholeByteCount ?? Int.max
+            if left != right { return left < right }
+            if lhs.retainsFrames != rhs.retainsFrames { return lhs.retainsFrames }
+            return lhs.order < rhs.order
+        }
+        var remaining = byteLimit
+        for playback in candidates {
+            if let cost = playback.wholeByteCount, cost <= remaining {
+                playback.retainsFrames = true
+                remaining -= cost
+            } else {
+                playback.retainsFrames = false
             }
         }
     }
 
-    private func removeFrame(for key: FrameKey) {
-        guard let retained = retainedAnimations[key.animation],
-              let frame = retained.frames.removeValue(forKey: key.index) else { return }
-        recency.remove(key)
-        retainedByteCount -= frame.byteCount
-        if retained.frames.isEmpty {
-            retainedAnimations.removeValue(forKey: key.animation)
-            idleAnimations.remove(key.animation)
+    private func makeRoom(for cost: Int) -> Bool {
+        let remaining = byteLimit - cost
+        guard retainedByteCount > remaining else { return true }
+
+        // Leave previously decoded frames available until a write needs their space.
+        let victims = retainedAnimations.filter { playbacks[$0.key]?.retainsFrames != true }.sorted { lhs, rhs in
+            let leftIdle = idleAnimations.contains(lhs.key)
+            let rightIdle = idleAnimations.contains(rhs.key)
+            if leftIdle != rightIdle { return leftIdle }
+            if lhs.value.wholeByteCount != rhs.value.wholeByteCount { return lhs.value.wholeByteCount > rhs.value.wholeByteCount }
+            return lhs.value.order < rhs.value.order
         }
+        for (identity, _) in victims where retainedByteCount > remaining {
+            removeRetainedAnimation(identity)
+        }
+        return retainedByteCount <= remaining
+    }
+
+    private func discardExpiredAnimations() {
+        for identity in idleAnimations {
+            guard let retained = retainedAnimations[identity], retained.identity == nil else { continue }
+            removeRetainedAnimation(identity)
+        }
+    }
+
+    private func removeRetainedAnimation(_ identity: ObjectIdentifier) {
+        guard let retained = retainedAnimations.removeValue(forKey: identity) else { return }
+        retainedByteCount -= retained.frames.values.reduce(0) { $0 + $1.byteCount }
+        idleAnimations.remove(identity)
     }
 }
