@@ -47,7 +47,7 @@ public struct ImageAnimation: Sendable {
     public var frameCount: Int { frameDurations.count }
 
     private let estimatedDecodedByteCounts: [Int?]
-    private let identityToken = ImageAnimationIdentityToken()
+    package let identityToken = ImageAnimationIdentityToken()
     private let makeFrameReaderClosure: @Sendable () -> any ImageFrameReader
 
     /// Only enable for factories whose readers produce equivalent images at the same index.
@@ -133,4 +133,4 @@ public enum ImageAnimationError: Error, Equatable, Sendable {
     case frameIndexOutOfBounds(index: Int, frameCount: Int)
 }
 
-private final class ImageAnimationIdentityToken: Sendable {}
+package final class ImageAnimationIdentityToken: Sendable {}

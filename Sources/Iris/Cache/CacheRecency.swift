@@ -19,6 +19,8 @@ package struct CacheRecency<Key: Hashable> {
 
     package init() {}
 
+    package func next(after key: Key) -> Key? { links[key]?.next }
+
     package mutating func touch(_ key: Key) {
         guard newest != key else { return }
         remove(key)

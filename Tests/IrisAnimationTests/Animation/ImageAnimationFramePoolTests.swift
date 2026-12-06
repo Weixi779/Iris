@@ -58,7 +58,7 @@ struct ImageAnimationFramePoolTests {
         #expect(pool.pool.retainedByteCount == firstFrameBytes + nextFrameBytes)
 
         second.player.stop()
-        #expect(pool.pool.retainedByteCount == 0)
+        #expect(pool.pool.retainedByteCount == firstFrameBytes + nextFrameBytes)
         #expect(second.player.currentImage === nextFrame)
     }
 
@@ -67,6 +67,7 @@ struct ImageAnimationFramePoolTests {
         let poster = try TestImageFactory.platformImage()
         let staleFrame = try TestImageFactory.platformImage(width: 2)
         let freshFrame = try TestImageFactory.platformImage(width: 3)
+        let freshBytes = try #require(freshFrame.rasterByteCount)
         let firstReader = ControlledPlayerFrameReader()
         let secondReader = ControlledPlayerFrameReader()
         let readers = FrameReaderSequence([firstReader, secondReader])
@@ -99,7 +100,7 @@ struct ImageAnimationFramePoolTests {
         #expect(first.recorder.images.allSatisfy { $0 !== staleFrame })
         #expect(second.recorder.images.isEmpty)
         first.player.stop()
-        #expect(pool.pool.retainedByteCount == 0)
+        #expect(pool.pool.retainedByteCount == freshBytes)
     }
 
     @Test("A new demand replaces a cancelled last wait on the same active playback")
@@ -158,6 +159,147 @@ struct ImageAnimationFramePoolTests {
 
         pool.leave(firstPlayback)
         pool.leave(secondPlayback)
+        #expect(pool.retainedByteCount == 2 * cost)
+    }
+
+    @Test("Leaving cancels the old generation and returning reuses only completed frames")
+    func reusesCompletedFramesAfterLeaving() async throws {
+        let frame0 = try TestImageFactory.platformImage(width: 2)
+        let frame1 = try TestImageFactory.platformImage(width: 2)
+        let stale = try TestImageFactory.platformImage(width: 3)
+        let cost = try #require(frame0.rasterByteCount)
+        let firstReader = ImmediateFrameReader(images: [frame0, stale])
+        let pendingReader = ControlledPlayerFrameReader()
+        let returningReader = ControlledPlayerFrameReader()
+        let unexpectedReader = ImmediateFrameReader(images: [stale, stale])
+        let animation = try sharedAnimation(estimatedFrameBytes: cost) { firstReader }
+        let pool = ImageAnimationFramePool(byteLimit: 2 * cost)
+        let first = try #require(pool.join(animation))
+        _ = try await pool.frame(at: 0, for: first, using: firstReader)
+        let pending = Task { try await pool.frame(at: 1, for: first, using: pendingReader) }
+        await pendingReader.waitForCallCount(1)
+
+        pool.leave(first)
+        await pendingReader.waitForCancellationCount(1)
+        await #expect(throws: CancellationError.self) { _ = try await pending.value }
+        #expect(pool.retainedByteCount == cost)
+
+        let returning = try #require(pool.join(animation))
+        defer { pool.leave(returning) }
+        #expect(returning !== first)
+        #expect(try await pool.frame(at: 0, for: returning, using: unexpectedReader) === frame0)
+        let newRequest = Task { try await pool.frame(at: 1, for: returning, using: returningReader) }
+        await returningReader.waitForCallCount(1)
+        await pendingReader.succeedNext(at: 1, with: stale)
+        await pendingReader.waitForCompletedCallCount(1)
+        await returningReader.succeedNext(at: 1, with: frame1)
+        #expect(try await newRequest.value === frame1)
+        #expect(try await pool.frame(at: 1, for: returning, using: unexpectedReader) === frame1)
+        #expect(await returningReader.requestedIndices == [1])
+        #expect(await unexpectedReader.requestedIndices.isEmpty)
+        #expect(pool.retainedByteCount == 2 * cost)
+    }
+
+    @Test("The least recently used idle frame is evicted before an older active frame")
+    func evictsIdleFramesFirst() async throws {
+        let frame0 = try TestImageFactory.platformImage(width: 2)
+        let frame1 = try TestImageFactory.platformImage(width: 2)
+        let cost = try #require(frame0.rasterByteCount)
+        let activeReader = ImmediateFrameReader(images: [frame0, frame1])
+        let idleReader = ImmediateFrameReader(images: [frame0, frame1])
+        let newcomerReader = ImmediateFrameReader(images: [frame0, frame1])
+        let activeAnimation = try sharedAnimation(estimatedFrameBytes: cost) { activeReader }
+        let idleAnimation = try sharedAnimation(estimatedFrameBytes: cost) { idleReader }
+        let newcomerAnimation = try sharedAnimation(estimatedFrameBytes: cost) { newcomerReader }
+        let pool = ImageAnimationFramePool(byteLimit: 4 * cost)
+        let active = try #require(pool.join(activeAnimation))
+        defer { pool.leave(active) }
+        let idle = try #require(pool.join(idleAnimation))
+
+        _ = try await pool.frame(at: 0, for: active, using: activeReader)
+        _ = try await pool.frame(at: 0, for: idle, using: idleReader)
+        _ = try await pool.frame(at: 1, for: idle, using: idleReader)
+        pool.leave(idle)
+
+        let newcomer = try #require(pool.join(newcomerAnimation))
+        defer { pool.leave(newcomer) }
+        _ = try await pool.frame(at: 0, for: newcomer, using: newcomerReader)
+        _ = try await pool.frame(at: 1, for: newcomer, using: newcomerReader)
+        #expect(pool.retainedByteCount == 4 * cost)
+
+        _ = try await pool.frame(at: 0, for: active, using: activeReader)
+        #expect(await activeReader.requestedIndices == [0])
+        let returning = try #require(pool.join(idleAnimation))
+        defer { pool.leave(returning) }
+        _ = try await pool.frame(at: 1, for: returning, using: idleReader)
+        #expect(await idleReader.requestedIndices == [0, 1])
+        _ = try await pool.frame(at: 0, for: returning, using: idleReader)
+        #expect(await idleReader.requestedIndices == [0, 1, 0])
+    }
+
+    @Test("One admission can evict several idle frames under the default 8 MiB cap")
+    func evictsMultipleIdleFrames() async throws {
+        let frame = try TestImageFactory.platformImage(width: 1024, height: 256)
+        let large = try TestImageFactory.platformImage(width: 1024, height: 1024)
+        let mib = 1024 * 1024
+        try #require(frame.rasterByteCount == mib)
+        try #require(large.rasterByteCount == 4 * mib)
+        let activeReader = ImmediateFrameReader(images: [frame, frame])
+        let idleReader = ImmediateFrameReader(images: [frame, frame])
+        let recentReader = ImmediateFrameReader(images: [frame, frame])
+        let newcomerReader = ImmediateFrameReader(images: [frame, large])
+        let activeAnimation = try sharedAnimation(estimatedFrameBytes: mib) { activeReader }
+        let idleAnimation = try sharedAnimation(estimatedFrameBytes: mib) { idleReader }
+        let recentAnimation = try sharedAnimation(estimatedFrameBytes: mib) { recentReader }
+        let newcomerAnimation = try sharedAnimation(estimatedFrameBytes: 4 * mib) { newcomerReader }
+        let pool = ImageAnimationFramePool()
+
+        let active = try #require(pool.join(activeAnimation))
+        let idle = try #require(pool.join(idleAnimation))
+        let recent = try #require(pool.join(recentAnimation))
+        let newcomer = try #require(pool.join(newcomerAnimation))
+        _ = try await pool.frame(at: 0, for: active, using: activeReader)
+        _ = try await pool.frame(at: 1, for: active, using: activeReader)
+        _ = try await pool.frame(at: 0, for: idle, using: idleReader)
+        _ = try await pool.frame(at: 1, for: idle, using: idleReader)
+        _ = try await pool.frame(at: 0, for: recent, using: recentReader)
+        pool.leave(idle)
+        pool.leave(recent)
+        _ = try await pool.frame(at: 0, for: newcomer, using: newcomerReader)
+        #expect(pool.retainedByteCount == 6 * mib)
+
+        _ = try await pool.frame(at: 1, for: newcomer, using: newcomerReader)
+        #expect(pool.retainedByteCount == 8 * mib)
+        _ = try await pool.frame(at: 0, for: active, using: activeReader)
+        #expect(await activeReader.requestedIndices == [0, 1])
+        let returningRecent = try #require(pool.join(recentAnimation))
+        _ = try await pool.frame(at: 0, for: returningRecent, using: recentReader)
+        #expect(await recentReader.requestedIndices == [0])
+        let returningIdle = try #require(pool.join(idleAnimation))
+        _ = try await pool.frame(at: 0, for: returningIdle, using: idleReader)
+        _ = try await pool.frame(at: 1, for: returningIdle, using: idleReader)
+        #expect(await idleReader.requestedIndices == [0, 1, 0, 1])
+        #expect(pool.retainedByteCount <= 8 * mib)
+    }
+
+    @Test("Idle frames release when the source identity expires and the pool is used again")
+    func discardsIdleFramesForReleasedAnimation() async throws {
+        let frame = try TestImageFactory.platformImage(width: 2)
+        let cost = try #require(frame.rasterByteCount)
+        let reader = ImmediateFrameReader(images: [frame, frame])
+        var animation: ImageAnimation? = try sharedAnimation(estimatedFrameBytes: cost) { reader }
+        weak let identity = animation?.identityToken
+        let pool = ImageAnimationFramePool(byteLimit: 2 * cost)
+        let first = try #require(animation.flatMap { pool.join($0) })
+        _ = try await pool.frame(at: 0, for: first, using: reader)
+        pool.leave(first)
+        #expect(pool.retainedByteCount == cost)
+
+        animation = nil
+        #expect(identity == nil)
+        let replacement = try sharedAnimation(estimatedFrameBytes: cost) { reader }
+        let second = try #require(pool.join(replacement))
+        defer { pool.leave(second) }
         #expect(pool.retainedByteCount == 0)
     }
 

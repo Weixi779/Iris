@@ -14,18 +14,19 @@ public final class ImageAnimationFramePool {
 
     /// One generation of active players for an animation instance.
     final class Playback {
-        fileprivate let animation: ObjectIdentifier
+        fileprivate let tasks = InFlightTasks<Int, PlatformImage>()
+        fileprivate var identity: ImageAnimationIdentityToken?
         fileprivate let retainsFrames: Bool
         fileprivate var playerCount = 1
 
-        fileprivate init(animation: ObjectIdentifier, retainsFrames: Bool) {
-            self.animation = animation
+        fileprivate init(identity: ImageAnimationIdentityToken, retainsFrames: Bool) {
+            self.identity = identity
             self.retainsFrames = retainsFrames
         }
     }
 
     private struct FrameKey: Hashable {
-        let playback: ObjectIdentifier
+        let animation: ObjectIdentifier
         let index: Int
     }
 
@@ -34,11 +35,20 @@ public final class ImageAnimationFramePool {
         let byteCount: Int
     }
 
+    private final class RetainedAnimation {
+        weak var identity: ImageAnimationIdentityToken?
+        var frames: [Int: RetainedFrame] = [:]
+
+        init(identity: ImageAnimationIdentityToken) {
+            self.identity = identity
+        }
+    }
+
     private let byteLimit: Int
     private let onWaiterRegistered: (() -> Void)?
-    private let tasks = InFlightTasks<FrameKey, PlatformImage>()
     private var playbacks: [ObjectIdentifier: Playback] = [:]
-    private var frames: [FrameKey: RetainedFrame] = [:]
+    private var retainedAnimations: [ObjectIdentifier: RetainedAnimation] = [:]
+    private var idleAnimations: Set<ObjectIdentifier> = []
     private var recency = CacheRecency<FrameKey>()
     private(set) var retainedByteCount = 0
 
@@ -59,26 +69,30 @@ public final class ImageAnimationFramePool {
 
     func join(_ animation: ImageAnimation) -> Playback? {
         guard animation.sharesDecodedFrames else { return nil }
+        discardExpiredAnimations()
         let identity = animation.instanceIdentity
         if let playback = playbacks[identity] {
             playback.playerCount += 1
             return playback
         }
 
-        let playback = Playback(animation: identity, retainsFrames: fitsInBudget(animation))
+        let playback = Playback(identity: animation.identityToken, retainsFrames: fitsInBudget(animation))
         playbacks[identity] = playback
+        idleAnimations.remove(identity)
         return playback
     }
 
     func leave(_ playback: Playback) {
         playback.playerCount -= 1
-        guard playback.playerCount == 0 else { return }
+        guard playback.playerCount == 0, let identity = playback.identity else { return }
 
-        playbacks.removeValue(forKey: playback.animation)
-        let identity = ObjectIdentifier(playback)
-        for key in frames.keys where key.playback == identity {
-            removeFrame(for: key)
+        let animation = ObjectIdentifier(identity)
+        playbacks.removeValue(forKey: animation)
+        playback.identity = nil
+        if retainedAnimations[animation] != nil {
+            idleAnimations.insert(animation)
         }
+        playback.tasks.cancelAll()
     }
 
     func frame(
@@ -88,45 +102,45 @@ public final class ImageAnimationFramePool {
     ) async throws -> PlatformImage {
         try Task.checkCancellation()
         guard let playback else { return try await reader.frame(at: index) }
-        guard playback.playerCount > 0 else { throw CancellationError() }
+        // Copy the identifier here so a suspended request doesn't keep the source token alive.
+        guard let animation = playback.identity.map(ObjectIdentifier.init) else { throw CancellationError() }
 
-        let key = FrameKey(playback: ObjectIdentifier(playback), index: index)
-        if let frame = frames[key] {
-            recency.touch(key)
+        if let frame = retainedAnimations[animation]?.frames[index] {
+            recency.touch(FrameKey(animation: animation, index: index))
             return frame.image
         }
 
-        let waiter = tasks.join(key) { execution in
+        let waiter = playback.tasks.join(index) { execution in
             Task {
-                await decodeFrame(for: key, using: reader, playback: playback, execution: execution)
+                await decodeFrame(at: index, using: reader, playback: playback, execution: execution)
             }
         }
-        defer { tasks.leave(waiter, for: key) }
+        defer { playback.tasks.leave(waiter, for: index) }
         onWaiterRegistered?()
         return try await waiter.value(isolation: MainActor.shared)
     }
 
     private func decodeFrame(
-        for key: FrameKey,
+        at index: Int,
         using reader: any ImageFrameReader,
         playback: Playback,
-        execution: InFlightTasks<FrameKey, PlatformImage>.Execution,
+        execution: InFlightTasks<Int, PlatformImage>.Execution,
     ) async {
         let result: Result<PlatformImage, any Error>
         do {
             try Task.checkCancellation()
-            result = .success(try await reader.frame(at: key.index))
+            result = .success(try await reader.frame(at: index))
         } catch {
             result = .failure(error)
         }
 
-        guard tasks.finish(execution, for: key, with: result),
-              playback.playerCount > 0,
+        guard playback.tasks.finish(execution, for: index, with: result),
               playback.retainsFrames,
+              let identity = playback.identity,
               case let .success(frame) = result
         else { return }
 
-        retain(frame, for: key)
+        retain(frame, at: index, for: identity)
     }
 
     private func fitsInBudget(_ animation: ImageAnimation) -> Bool {
@@ -140,20 +154,48 @@ public final class ImageAnimationFramePool {
         return true
     }
 
-    private func retain(_ image: PlatformImage, for key: FrameKey) {
+    private func retain(_ image: PlatformImage, at index: Int, for identity: ImageAnimationIdentityToken) {
         guard let cost = image.rasterByteCount, cost > 0, cost <= byteLimit else { return }
 
-        while retainedByteCount > byteLimit - cost, let oldest = recency.oldest {
-            removeFrame(for: oldest)
-        }
-        frames[key] = RetainedFrame(image: image, byteCount: cost)
-        recency.touch(key)
+        discardExpiredAnimations()
+        makeRoom(for: cost)
+        let animation = ObjectIdentifier(identity)
+        let retained = retainedAnimations[animation] ?? RetainedAnimation(identity: identity)
+        retained.frames[index] = RetainedFrame(image: image, byteCount: cost)
+        retainedAnimations[animation] = retained
+        recency.touch(FrameKey(animation: animation, index: index))
         retainedByteCount += cost
     }
 
+    private func makeRoom(for cost: Int) {
+        let remaining = byteLimit - cost
+        var candidate = recency.oldest
+        while retainedByteCount > remaining, !idleAnimations.isEmpty, let key = candidate {
+            candidate = recency.next(after: key)
+            if idleAnimations.contains(key.animation) { removeFrame(for: key) }
+        }
+        while retainedByteCount > remaining, let oldest = recency.oldest {
+            removeFrame(for: oldest)
+        }
+    }
+
+    private func discardExpiredAnimations() {
+        for animation in idleAnimations {
+            guard let retained = retainedAnimations[animation], retained.identity == nil else { continue }
+            for index in retained.frames.keys {
+                removeFrame(for: FrameKey(animation: animation, index: index))
+            }
+        }
+    }
+
     private func removeFrame(for key: FrameKey) {
-        guard let frame = frames.removeValue(forKey: key) else { return }
+        guard let retained = retainedAnimations[key.animation],
+              let frame = retained.frames.removeValue(forKey: key.index) else { return }
         recency.remove(key)
         retainedByteCount -= frame.byteCount
+        if retained.frames.isEmpty {
+            retainedAnimations.removeValue(forKey: key.animation)
+            idleAnimations.remove(key.animation)
+        }
     }
 }

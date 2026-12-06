@@ -44,6 +44,15 @@ package final class InFlightTasks<Key: Hashable, Output: Sendable> {
         execution.task?.cancel()
     }
 
+    package func cancelAll() {
+        let retired = executions.values
+        executions.removeAll()
+        for execution in retired {
+            execution.task?.cancel()
+            execution.waiters.finish(with: .failure(CancellationError()))
+        }
+    }
+
     /// Returns whether the registered execution still had a waiter for its result.
     @discardableResult
     package func finish(_ execution: Execution, for key: Key, with result: Result<Output, any Error>) -> Bool {

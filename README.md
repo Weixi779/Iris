@@ -208,7 +208,9 @@ let swiftUIRenderer = AnimatedNetworkImageRenderer(framePool: framePool)
 默认总额为 64 MiB，一级缓存分到 56 MiB，动图帧池分到 8 MiB。
 `total` 也支持 `.physicalMemoryFraction(0.015, maximumBytes: 128 * mib)`，先计算并限制总额，再分配给两个缓存。
 `animationFrames` 支持 `.bytes(...)`。设为 `.bytes(0)` 时，帧池仍合并同帧解码，完成的帧不留在池内。
-一级缓存沿用 LRU。帧池基于整套帧的大小决定是否保留，最后一个活跃 Player 离开即回收该动图帧。
+一级缓存沿用 LRU。帧池基于整套帧的大小决定是否保留。最后一个活跃 Player 离开时取消在途解码，
+已解码帧继续计入同一个帧预算。超预算时先按 LRU 淘汰离屏帧，再淘汰活跃帧。
+帧池在加入播放或写入帧时顺带回收来源已释放的离屏帧。
 当前展示帧、单帧预取和解码临时内存属于播放开销。
 单独调用 `DefaultImageCaches(memoryByteLimit:)` 仍配置一级缓存的独立上限。
 
