@@ -24,6 +24,8 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
     private let input: NetworkImageInput
     private let pipeline: ImagePipeline
     private let renderer: Renderer
+    private let placeholder: @MainActor () -> AnyView
+    private let failure: @MainActor (any Error, (@MainActor () -> Void)?) -> AnyView
 
     public init(
         _ url: URL?,
@@ -31,10 +33,13 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
         pipeline: ImagePipeline,
         renderer: Renderer,
     ) {
-        input = .url(url, target: target)
-        self.pipeline = pipeline
-        self.renderer = renderer
-        _loader = StateObject(wrappedValue: NetworkImageLoader())
+        self.init(
+            input: .url(url, target: target),
+            pipeline: pipeline,
+            renderer: renderer,
+            placeholder: { EmptyView() },
+            failure: { _, _ in EmptyView() },
+        )
     }
 
     public init(
@@ -42,31 +47,98 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
         pipeline: ImagePipeline,
         renderer: Renderer,
     ) {
-        input = .request(request)
+        self.init(
+            input: .request(request),
+            pipeline: pipeline,
+            renderer: renderer,
+            placeholder: { EmptyView() },
+            failure: { _, _ in EmptyView() },
+        )
+    }
+
+    /// Presents caller-supplied content while waiting for an image or after a failure.
+    /// The failure builder receives a retry action for a failed resolved request.
+    public init<Placeholder: View, Failure: View>(
+        _ url: URL?,
+        target: CGSize? = nil,
+        pipeline: ImagePipeline,
+        renderer: Renderer,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure,
+    ) {
+        self.init(
+            input: .url(url, target: target),
+            pipeline: pipeline,
+            renderer: renderer,
+            placeholder: placeholder,
+            failure: failure,
+        )
+    }
+
+    /// Presents caller-supplied content for an explicitly resolved request.
+    public init<Placeholder: View, Failure: View>(
+        request: ImageRequest?,
+        pipeline: ImagePipeline,
+        renderer: Renderer,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure,
+    ) {
+        self.init(
+            input: .request(request),
+            pipeline: pipeline,
+            renderer: renderer,
+            placeholder: placeholder,
+            failure: failure,
+        )
+    }
+
+    private init<Placeholder: View, Failure: View>(
+        input: NetworkImageInput,
+        pipeline: ImagePipeline,
+        renderer: Renderer,
+        placeholder: @escaping @MainActor () -> Placeholder,
+        failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure,
+    ) {
+        self.input = input
         self.pipeline = pipeline
         self.renderer = renderer
+        self.placeholder = { AnyView(placeholder()) }
+        self.failure = { error, retry in AnyView(failure(error, retry)) }
         _loader = StateObject(wrappedValue: NetworkImageLoader())
     }
 
     public var body: some View {
         let resolution = input.resolve(displayScale: displayScale)
-        let taskIdentity = resolution.swiftUITaskIdentity(pipeline: pipeline)
+        let identity = resolution.swiftUITaskIdentity(pipeline: pipeline)
+        let execution = NetworkImageExecutionIdentity(
+            request: identity,
+            retry: loader.retryIdentifier(for: identity),
+        )
 
         Group {
             if let presentation = loader.presentation,
-               taskIdentity.authorizes(presentation.loadIdentity)
+               identity.authorizes(presentation.loadIdentity)
             {
                 renderer
                     .content(for: presentation.container)
                     .id(presentation.identity)
+            } else if let result = loader.failure, result.identity == identity {
+                failure(result.error, retryAction(for: result.retry))
+            } else {
+                placeholder()
             }
         }
-        .task(id: taskIdentity) {
+        .task(id: execution) {
             await loader.apply(resolution, pipeline: pipeline)
         }
         .onDisappear {
             loader.cancelLoading()
         }
+    }
+
+    private func retryAction(for retry: NetworkImageRetry?) -> (@MainActor () -> Void)? {
+        guard let retry else { return nil }
+        return { [weak loader] in loader?.requestRetry(retry) }
     }
 }
 
@@ -147,6 +219,11 @@ enum NetworkImageTaskIdentity: Hashable {
         guard case let .resolved(identity) = self else { return false }
         return identity == loadIdentity
     }
+}
+
+private struct NetworkImageExecutionIdentity: Hashable {
+    let request: NetworkImageTaskIdentity
+    let retry: ObjectIdentifier?
 }
 
 enum NetworkImageResolutionFailure: Hashable {

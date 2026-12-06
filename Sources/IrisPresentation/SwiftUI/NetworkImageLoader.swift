@@ -13,13 +13,12 @@ import Iris
 @MainActor
 final class NetworkImageLoader: ObservableObject {
     @Published private(set) var presentation: NetworkImagePresentation?
+    @Published private(set) var failure: NetworkImageFailure?
     private(set) var state: NetworkImageLoaderState = .idle
 
     private(set) var requestedIdentity: PresentationLoadIdentity?
-    private(set) var lastError: (any Error)?
-    private(set) var resolutionError: PresentationRequestError?
-
     private var loadToken: PresentationLoadToken?
+    private var retryAttempt: NetworkImageRetry?
 
     func apply(
         _ resolution: PresentationRequestResolution,
@@ -56,70 +55,89 @@ final class NetworkImageLoader: ObservableObject {
         }
 
         let token = PresentationLoadToken()
+        if requestedIdentity != identity { retryAttempt = nil }
         requestedIdentity = identity
         loadToken = token
-        lastError = nil
-        resolutionError = nil
-        presentation = nil
         state = .loading
+        failure = nil
+        presentation = nil
 
         do {
             let container = try await pipeline.image(for: request)
             try Task.checkCancellation()
             guard loadToken === token else { return }
 
+            state = .loaded
             presentation = NetworkImagePresentation(
                 identity: ObjectIdentifier(token),
                 loadIdentity: identity,
                 container: container,
             )
-            state = .loaded
         } catch {
             guard loadToken === token else { return }
 
-            presentation = nil
             if Task.isCancelled || error is CancellationError {
                 state = .cancelled
             } else {
-                lastError = error
                 state = .failed
+                failure = NetworkImageFailure(
+                    identity: .resolved(identity),
+                    error: error,
+                    retry: NetworkImageRetry(loadIdentity: identity, token: token),
+                )
             }
         }
     }
 
-    /// Invalidates an in-flight execution when SwiftUI removes its task scope.
-    /// A successfully loaded image is deliberately retained.
+    func retryIdentifier(for identity: NetworkImageTaskIdentity) -> ObjectIdentifier? {
+        guard let retryAttempt, identity.authorizes(retryAttempt.loadIdentity) else { return nil }
+        return ObjectIdentifier(retryAttempt.token)
+    }
+
+    func requestRetry(_ retry: NetworkImageRetry) {
+        guard failure?.retry?.token === retry.token else { return }
+        // The existing view task restarts for this attempt of the same request.
+        retryAttempt = retry
+        failure = nil
+    }
+
+    /// Invalidates the current execution or its retry action when the view disappears.
     func cancelLoading() {
-        guard state == .loading else { return }
+        guard state == .loading || state == .failed else { return }
         loadToken = nil
         state = .cancelled
+        failure = nil
     }
 
     func reset() {
         loadToken = nil
         requestedIdentity = nil
-        lastError = nil
-        resolutionError = nil
-        presentation = nil
+        retryAttempt = nil
         state = .idle
+        failure = nil
+        presentation = nil
     }
 
     private func deferRequest() {
         loadToken = nil
         requestedIdentity = nil
-        lastError = nil
-        resolutionError = nil
-        presentation = nil
+        retryAttempt = nil
         state = .deferred
+        failure = nil
+        presentation = nil
     }
 
     private func failResolution(with error: PresentationRequestError) {
         loadToken = nil
         requestedIdentity = nil
-        lastError = error
-        resolutionError = error
-        presentation = nil
+        retryAttempt = nil
         state = .failed
+        presentation = nil
+        failure = NetworkImageFailure(
+            identity: .failed(NetworkImageResolutionFailure(error)),
+            error: error,
+            retry: nil,
+        )
     }
 }
 
@@ -127,6 +145,17 @@ struct NetworkImagePresentation {
     let identity: ObjectIdentifier
     let loadIdentity: PresentationLoadIdentity
     let container: ImageContainer
+}
+
+struct NetworkImageFailure {
+    let identity: NetworkImageTaskIdentity
+    let error: any Error
+    let retry: NetworkImageRetry?
+}
+
+struct NetworkImageRetry {
+    let loadIdentity: PresentationLoadIdentity
+    let token: PresentationLoadToken
 }
 
 enum NetworkImageLoaderState: Equatable {

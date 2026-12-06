@@ -203,7 +203,7 @@ Presentation 的 URL convenience 保存 `URL + optional point target` 意图，�
 - `.none` 执行 reset；`.deferred` 保留 URL/target 意图，但会取消旧 Load、reset 当前 Renderer 并清空旧图，在有效 environment scale 出现前不创建 Load Token 或调用 Pipeline；若安装 animated Renderer，它在 reset 时停止自己的 Player；
 - UIKit 从 Host View 所在 window 的 Trait Environment 读取 `displayScale`；detached URL intent 延迟 Load，进入具体 window 时重新解析，之后 trait scale 变化会形成新的 resolved Request；播放 active 状态由 `IrisAnimation` Renderer 自己从其 content view 的 window/scene 生命周期取得；
 - SwiftUI initializer 只保存 URL/target 意图，View body 取得 `EnvironmentValues.displayScale` 后才形成 resolved Request，不在 Environment 注入前提前猜测；
-- `IrisPresentation` 逐边以 `ceil(target × displayScale)` 解析正整数 pixel target；target 非法或乘法溢出时进入 `.failed`：先取消旧 Load、reset Renderer 并清空旧图，再保留内部 `PresentationRequestError`；该路径不产生 Load Token、不调用 Pipeline，首个 checkpoint 也不增加公开错误回调或 Failure Content；
+- `IrisPresentation` 逐边以 `ceil(target × displayScale)` 解析正整数 pixel target。target 非法或乘法溢出时清空旧图并进入 `.failed`。该路径在请求 Pipeline 之前结束，SwiftUI 将解析错误交给调用方的失败内容；
 - 相同的确定性解析错误不自动循环重试；URL、target 或有效 environment scale 变化时重新执行纯解析，解析成功后才启动 Load；
 - scale 变化会改变 resolved pixel target、`request.displayScale` 与 Presentation Load Identity，因此重新加载正确像素结果；
 - 显式 `ImageRequest` overload 将调用方给定的 pixel target 与 display scale 视为已解析事实，不随 UI scale 变化重写；
@@ -228,10 +228,9 @@ new request
 - Task cancellation 用于释放资源；Token 相等才是结果仍有权更新该展示目标的证明；
 - Token 使用私有引用身份，不使用可溢出的计数器，也不成为 Work Identity；
 - UIKit 在 resolved Request 改变，或 canceled/failed 的相同 Request 再次设置时创建新 Token；`nil` 代表 reset；
-- SwiftUI 使用 resolved Identity 控制 `.task(id:)`，Loader 内仍保留 Token 作为最终迟到结果门禁；disappear 取消了未完成的 execution 后，reappear 的同 Identity task 必须重启；
-- 新 execution 启动前先 reset 旧 Renderer 并清空展示状态：UIKit 调用 Renderer `reset()`；SwiftUI 清空 Loader 的 Container，使旧 content 退出层级；若使用 `IrisAnimation`，animated Renderer 随之停止并释放自己的 Model/Player。首个 checkpoint 没有 placeholder，因此加载中不保留旧资源图片；
-- Load 失败保持当前 request 的空展示状态并记录 failed execution，不恢复旧图、不把错误伪装成 poster；再次显式设置/执行同一 Request 即是重试，首版不另增 reload API；
-- UIKit 可通过再次 `setImage` 重试失败的同一 Request；SwiftUI 在同一 task scope 重新 appear 时重试已失败/取消的 execution，持续可见时的显式刷新由请求先变为 `nil` 再恢复完成；
+- SwiftUI 使用 resolved Identity 和显式重试标识控制 `.task(id:)`，Loader 内仍保留 Token 作为最终迟到结果门禁。离开视图会使未完成的 execution 和已有的重试动作失效，再次出现时，同 Identity 的失败或取消请求可以重启；
+- 新 execution 启动前清空旧展示。UIKit 调用 Renderer 的 `reset()`。SwiftUI 清空 Loader 的 Container，使旧 content 退出层级并显示调用方提供的占位。animated Renderer 随旧 content 释放自己的 Model 和 Player；
+- UIKit 可通过再次 `setImage` 重试失败的同一 Request。SwiftUI 的失败内容由调用方提供，已经解析的请求失败时同时提供一个绑定该失败的重试动作。动作触发后沿用同一 resolved Request，恢复占位并重新执行原有的 view task。请求解析失败时只提供错误，取消时显示占位；
 - `cancelImageRequest()` 只在存在进行中的 execution 时取消 Task 并失效 Token，但保留已显示的最后图片与 requested Identity；成功终值没有进行中请求，因此调用时为 no-op；取消后再设置同一 Request 可重启；
 - `reset()` / `setImage(nil)` 取消 execution、reset Renderer，并清除 requested Identity、错误与当前图片；animated Renderer 同步停止并释放自己的 Player；
 - Pipeline 在 Host 生命周期内不变；Client 或账号 scope 改变时，Host 必须改用新的配置完成 Pipeline；`ObjectIdentifier(pipeline)` 只形成新的 Presentation Load Identity，不承担缓存隔离。若相同 URL 在新旧 scope 下不能产生可互换的 encoded bytes 或最终图片，新 Pipeline 还必须为对应的 Image/Data Cache 使用稳定 scope-namespaced Key，或使用独立物理 Store/keyspace；仅创建新的 Cache endpoint 不能隔离共享 Store 中的相同物理 Key；
@@ -239,7 +238,7 @@ new request
 - 单个 UI Consumer 取消只取消自己的 Pipeline 等待，Pipeline 仍按 KeyedTaskCoalescer 合同保护其他 Consumer；
 - `IrisPresentation` 不把请求失败伪装成 poster，也不在失败后自行 Retry。
 
-Placeholder、Failure Content、Transition、Progress 和 completion callback 不进入首个 checkpoint；它们在基础终值和替换语义验证后再设计。
+SwiftUI 保留默认空内容，调用方可以提供占位和失败内容。封面尺寸由调用方的布局决定，成功内容仍由 Renderer 展示。
 
 ## 默认展示与动画接管
 
@@ -487,5 +486,5 @@ IrisPresentation / IrisAnimation UIKit、SwiftUI：
 - Core 强制执行 Reduce Motion；
 - 全帧预解、公开 Frame Cache strategy 或通用播放 Event；
 - 视频、渐进式动画数据 Provider、同步播放组或 seek API；
-- placeholder、transition、progress、retry 与自动 View 尺寸测量；
+- UIKit 的可自定义占位和失败内容、自动重试、transition、progress 与自动 View 尺寸测量；
 - UIImage/NSImage subclass、associated-object 动画语义或全局 Coder Registry；

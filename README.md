@@ -115,24 +115,41 @@ struct RemoteCover: View {
 `target` 使用 point 表达展示意图；`IrisPresentation` 会结合当前环境的
 display scale，将它解析为最大输出像素边界。
 
-选择动画播放：
+固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP：
 
 ```swift
 import IrisAnimation
 
 struct AnimatedRemoteCover: View {
-    let imageURL: URL
+    let imageURL: URL?
 
     var body: some View {
+        let size = CGSize(width: 80, height: 80)
         NetworkImage(
             imageURL,
-            target: CGSize(width: 160, height: 160),
+            target: size,
             pipeline: imagePipeline,
             renderer: AnimatedNetworkImageRenderer()
-        )
+        ) {
+            Image(systemName: "photo")
+                .accessibilityHidden(true)
+        } failure: { _, retry in
+            if let retry {
+                Button("重试", action: retry)
+                    .buttonStyle(.borderless)
+            } else {
+                Text("封面不可用")
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background(Color.secondary.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 ```
+
+调用方提供占位和失败内容，`NetworkImage` 提供同一请求的重试动作。URL 为空、等待有效的展示环境或加载中时显示占位。
+请求解析失败时，失败内容收到错误，重试动作为 `nil`。加载成功后，Renderer 收到完整的 `ImageContainer`。
 
 UIKit 可使用 `NetworkImageView`，并通过 `AnimatedImageViewRenderer` 选择动画播放。
 
@@ -277,7 +294,7 @@ for result in results {
 
 - SVG、QOI 等额外格式及格式插件注册表；
 - Progress、Profiler 与公开事件流；
-- Retry、placeholder、transition 和自动 View 尺寸测量；
+- 自动重试、transition 和自动 View 尺寸测量；
 - 视频加载与播放。
 
 动画播放不会自动采用 Reduce Motion 策略；应用可以通过
