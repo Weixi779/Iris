@@ -19,7 +19,8 @@ struct DefaultImageCachesTests {
         let image = try TestImageFactory.platformImage(width: 8, height: 8)
         let bitmap = try TestImageFactory.cgImage(width: 8, height: 8, color: .red)
         let bytes = bitmap.bytesPerRow * bitmap.height
-        let caches = try await DefaultImageCaches(memoryByteLimit: bytes * 2)
+        let memory = try ImageMemoryConfiguration(total: .bytes(bytes * 3), animationFrames: .bytes(bytes))
+        let caches = try await DefaultImageCaches(memoryConfiguration: memory)
         let first = try request("first")
         let second = try request("second")
         let third = try request("third")

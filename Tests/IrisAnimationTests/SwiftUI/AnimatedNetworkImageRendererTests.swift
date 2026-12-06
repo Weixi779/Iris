@@ -25,17 +25,18 @@ struct AnimatedNetworkImageRendererTests {
             url: #require(URL(string: "https://example.test/animated.gif")),
             displayScale: 2,
         )
+        let framePool = ImageAnimationFramePool(memoryConfiguration: try ImageMemoryConfiguration())
 
         let view = NetworkImage(
             request: request,
             pipeline: pipeline,
-            renderer: AnimatedNetworkImageRenderer(),
+            renderer: AnimatedNetworkImageRenderer(framePool: framePool),
         )
 
         _ = view
     }
 
-    @Test("Animated content identity follows image, animation, and prefetch policy")
+    @Test("Animated content identity follows image, animation, prefetch policy, and frame pool")
     func contentIdentity() throws {
         let image = try TestImageFactory.platformImage()
         let firstAnimation = try ImageAnimation(frameDurations: [.seconds(1), .seconds(1)], repetition: .infinite) {
@@ -57,6 +58,7 @@ struct AnimatedNetworkImageRendererTests {
         let identity = AnimatedNetworkImageContentIdentity(
             container: firstContainer,
             prefetchByteLimit: 1,
+            framePool: .shared,
         )
 
         #expect(
@@ -64,6 +66,7 @@ struct AnimatedNetworkImageRendererTests {
                 == AnimatedNetworkImageContentIdentity(
                     container: firstCopy,
                     prefetchByteLimit: 1,
+                    framePool: .shared,
                 ),
         )
         #expect(
@@ -71,6 +74,7 @@ struct AnimatedNetworkImageRendererTests {
                 != AnimatedNetworkImageContentIdentity(
                     container: replacement,
                     prefetchByteLimit: 1,
+                    framePool: .shared,
                 ),
         )
         #expect(
@@ -78,6 +82,15 @@ struct AnimatedNetworkImageRendererTests {
                 != AnimatedNetworkImageContentIdentity(
                     container: firstContainer,
                     prefetchByteLimit: 2,
+                    framePool: .shared,
+                ),
+        )
+        #expect(
+            identity
+                != AnimatedNetworkImageContentIdentity(
+                    container: firstContainer,
+                    prefetchByteLimit: 1,
+                    framePool: ImageAnimationFramePool(),
                 ),
         )
     }
@@ -88,6 +101,7 @@ struct AnimatedNetworkImageRendererTests {
         let model = NetworkImagePresentationModel(
             container: ImageContainer(image: image),
             prefetchByteLimit: 16 * 1024 * 1024,
+            framePool: .shared,
         )
 
         model.updatePlayback(isPlayRequested: true, isActive: true)
@@ -110,6 +124,7 @@ struct AnimatedNetworkImageRendererTests {
                 animation: animation,
             ),
             prefetchByteLimit: 0,
+            framePool: .shared,
         )
 
         model.updatePlayback(isPlayRequested: false, isActive: true)

@@ -49,6 +49,19 @@ public final class DefaultImageCaches: Sendable {
 
     private let diskStore: DefaultImageDataStore?
 
+    /// Creates caches with the image container share of a combined memory budget.
+    public convenience init(
+        memoryConfiguration: ImageMemoryConfiguration,
+        disk: DiskConfiguration? = nil,
+        onDiskInitializationFailure: (@Sendable (any Error) -> Void)? = nil,
+    ) async throws {
+        try await self.init(
+            memoryByteLimit: memoryConfiguration.imageCacheByteLimit,
+            disk: disk,
+            onDiskInitializationFailure: onDiskInitializationFailure,
+        )
+    }
+
     /// Creates ready-to-use caches. A disk initialization failure is reported
     /// and leaves memory caching available; cancellation still throws.
     ///

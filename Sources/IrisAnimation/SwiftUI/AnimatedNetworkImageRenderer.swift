@@ -19,13 +19,23 @@ import SwiftUI
 public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
     public var playsAnimation: Bool
     public var prefetchByteLimit: UInt
+    private let framePool: ImageAnimationFramePool
 
     public init(
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
+        self.init(framePool: .shared, playsAnimation: playsAnimation, prefetchByteLimit: prefetchByteLimit)
+    }
+
+    public init(
+        framePool: ImageAnimationFramePool,
+        playsAnimation: Bool = true,
+        prefetchByteLimit: UInt = 16 * 1024 * 1024,
+    ) {
         self.playsAnimation = playsAnimation
         self.prefetchByteLimit = prefetchByteLimit
+        self.framePool = framePool
     }
 
     public func content(for container: ImageContainer) -> some View {
@@ -33,11 +43,13 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
             container: container,
             playsAnimation: playsAnimation,
             prefetchByteLimit: prefetchByteLimit,
+            framePool: framePool,
         )
         .id(
             AnimatedNetworkImageContentIdentity(
                 container: container,
                 prefetchByteLimit: prefetchByteLimit,
+                framePool: framePool,
             ),
         )
     }
@@ -47,14 +59,17 @@ struct AnimatedNetworkImageContentIdentity: Hashable {
     let image: ObjectIdentifier
     private let animation: ObjectIdentifier?
     let prefetchByteLimit: UInt
+    private let framePool: ObjectIdentifier
 
     init(
         container: ImageContainer,
         prefetchByteLimit: UInt,
+        framePool: ImageAnimationFramePool,
     ) {
         image = ObjectIdentifier(container.image)
         animation = container.animation?.instanceIdentity
         self.prefetchByteLimit = prefetchByteLimit
+        self.framePool = ObjectIdentifier(framePool)
     }
 }
 
@@ -70,12 +85,14 @@ private struct AnimatedNetworkImageContent: View {
         container: ImageContainer,
         playsAnimation: Bool,
         prefetchByteLimit: UInt,
+        framePool: ImageAnimationFramePool,
     ) {
         self.playsAnimation = playsAnimation
         _model = StateObject(
             wrappedValue: NetworkImagePresentationModel(
                 container: container,
                 prefetchByteLimit: prefetchByteLimit,
+                framePool: framePool,
             ),
         )
     }
@@ -123,6 +140,7 @@ final class NetworkImagePresentationModel: ObservableObject {
     init(
         container: ImageContainer,
         prefetchByteLimit: UInt,
+        framePool: ImageAnimationFramePool,
     ) {
         let clock = ContinuousClock()
         self.clock = clock
@@ -132,6 +150,7 @@ final class NetworkImagePresentationModel: ObservableObject {
         player = ImageAnimationPlayer(
             container: container,
             prefetchByteLimit: prefetchByteLimit,
+            framePool: framePool,
             onImageChange: { [weak self] image in
                 self?.receive(image)
             },

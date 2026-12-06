@@ -7,9 +7,10 @@
 //
 
 #if canImport(UIKit) && !os(watchOS)
-import Iris
+@testable import Iris
 @testable import IrisAnimation
 import IrisTestSupport
+import SwiftUI
 import Testing
 import UIKit
 
@@ -84,6 +85,57 @@ struct AnimatedImageViewRendererTests {
 
         #expect(renderer.imageView.image === poster)
         #expect(!renderer.hasActiveDisplayLink)
+    }
+
+    @Test("UIKit and SwiftUI coalesce a frame in the same configured pool without retaining it")
+    func sharesFramePoolWithSwiftUI() async throws {
+        let poster = try TestImageFactory.platformImage()
+        let frame = try TestImageFactory.platformImage(width: 2)
+        let frameReader = ControlledAnimationFrameReader(frames: [frame, frame])
+        var animation = try ImageAnimation(
+            frameDurations: [.seconds(1), .seconds(1)],
+            repetition: .infinite,
+            estimatedDecodedByteCount: { _ in 8 },
+        ) {
+            frameReader
+        }
+        animation.sharesDecodedFrames = true
+        let container = ImageContainer(image: poster, animation: animation)
+        let memory = try ImageMemoryConfiguration(animationFrames: .bytes(0))
+        var joinedWaiters = 0
+        let pool = ImageAnimationFramePool(byteLimit: memory.animationFrameByteLimit) {
+            joinedWaiters += 1
+        }
+
+        let uiKit = AnimatedImageViewRenderer(framePool: pool, prefetchByteLimit: 0)
+        let swiftUI = AnimatedNetworkImageRenderer(framePool: pool, prefetchByteLimit: 0)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
+        defer {
+            uiKit.reset()
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        uiKit.display(container)
+        uiKit.setActive(true)
+        await frameReader.waitUntilRequestStarted()
+
+        window.rootViewController = UIHostingController(
+            rootView: swiftUI.content(for: container).environment(\.scenePhase, .active),
+        )
+        window.isHidden = false
+        // Allow the hosted SwiftUI view to appear while UIKit's decode is still in flight.
+        for _ in 0..<200 where joinedWaiters < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(joinedWaiters == 2)
+        #expect(await frameReader.requestCount == 1)
+        await frameReader.releaseRequests()
+        await yieldUntil { uiKit.imageView.image === frame }
+
+        #expect(uiKit.imageView.image === frame)
+        #expect(pool.retainedByteCount == 0)
     }
 
     @Test("Animation starts from frame zero and reset releases the clock")

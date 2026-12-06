@@ -134,7 +134,8 @@ struct ImageAnimationFramePoolTests {
     func retainsFramesUnderOneBudget() async throws {
         let images = try (0..<2).map { _ in try TestImageFactory.platformImage(width: 2) }
         let cost = try #require(images[0].rasterByteCount)
-        let pool = ImageAnimationFramePool(byteLimit: 2 * cost)
+        let memory = try ImageMemoryConfiguration(total: .bytes(3 * cost), animationFrames: .bytes(2 * cost))
+        let pool = ImageAnimationFramePool(memoryConfiguration: memory)
         let firstReader = ImmediateFrameReader(images: images)
         let secondImages = try (0..<2).map { _ in try TestImageFactory.platformImage(width: 2) }
         let secondReader = ImmediateFrameReader(images: secondImages)
@@ -157,6 +158,34 @@ struct ImageAnimationFramePoolTests {
 
         pool.leave(firstPlayback)
         pool.leave(secondPlayback)
+        #expect(pool.retainedByteCount == 0)
+    }
+
+    @Test("Zero frame budget coalesces an active decode without retaining the result")
+    func coalescesWithoutRetaining() async throws {
+        let image = try TestImageFactory.platformImage(width: 2)
+        let cost = try #require(image.rasterByteCount)
+        let firstReader = ControlledPlayerFrameReader()
+        let secondReader = ImmediateFrameReader(images: [image])
+        let memory = try ImageMemoryConfiguration(animationFrames: .bytes(0))
+        let (pool, waiterJoined) = poolSignalingWaiter(2, byteLimit: memory.animationFrameByteLimit)
+        let animation = try sharedAnimation(estimatedFrameBytes: cost) { firstReader }
+        let playback = try #require(pool.join(animation))
+        defer { pool.leave(playback) }
+
+        let first = Task { try await pool.frame(at: 0, for: playback, using: firstReader) }
+        await firstReader.waitForCallCount(1)
+        let second = Task { try await pool.frame(at: 0, for: playback, using: secondReader) }
+        await waiterJoined.wait()
+        await firstReader.succeedNext(at: 0, with: image)
+
+        #expect(try await first.value === image)
+        #expect(try await second.value === image)
+        #expect(await secondReader.requestedIndices.isEmpty)
+        #expect(pool.retainedByteCount == 0)
+
+        _ = try await pool.frame(at: 0, for: playback, using: secondReader)
+        #expect(await secondReader.requestedIndices == [0])
         #expect(pool.retainedByteCount == 0)
     }
 
@@ -196,10 +225,11 @@ struct ImageAnimationFramePoolTests {
 
     private func poolSignalingWaiter(
         _ count: Int,
+        byteLimit: Int = 1024,
     ) -> (pool: ImageAnimationFramePool, waiterJoined: TestGate) {
         let waiterJoined = TestGate()
         var registrations = 0
-        let pool = ImageAnimationFramePool {
+        let pool = ImageAnimationFramePool(byteLimit: byteLimit) {
             registrations += 1
             if registrations == count {
                 Task { await waiterJoined.open() }

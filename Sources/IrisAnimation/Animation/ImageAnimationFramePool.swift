@@ -9,7 +9,7 @@
 import Iris
 
 @MainActor
-final class ImageAnimationFramePool {
+public final class ImageAnimationFramePool {
     static let shared = ImageAnimationFramePool()
 
     /// One generation of active players for an animation instance.
@@ -41,6 +41,12 @@ final class ImageAnimationFramePool {
     private var frames: [FrameKey: RetainedFrame] = [:]
     private var recency = CacheRecency<FrameKey>()
     private(set) var retainedByteCount = 0
+
+    /// Share a pool across renderers to coalesce their requests for the same frame.
+    /// A zero frame share keeps coalescing enabled and disables frame retention.
+    public convenience init(memoryConfiguration: ImageMemoryConfiguration) {
+        self.init(byteLimit: memoryConfiguration.animationFrameByteLimit)
+    }
 
     init(
         byteLimit: Int = 8 * 1024 * 1024,

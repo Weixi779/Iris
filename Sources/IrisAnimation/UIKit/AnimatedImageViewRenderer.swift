@@ -73,6 +73,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     }
 
     private let prefetchByteLimit: UInt
+    private let framePool: ImageAnimationFramePool
     private let activityImageView: ActivityImageView
     private let activityContext: ActivityContext
 
@@ -90,9 +91,18 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
+        self.init(framePool: .shared, playsAnimation: playsAnimation, prefetchByteLimit: prefetchByteLimit)
+    }
+
+    public convenience init(
+        framePool: ImageAnimationFramePool,
+        playsAnimation: Bool = true,
+        prefetchByteLimit: UInt = 16 * 1024 * 1024,
+    ) {
         self.init(
             playsAnimation: playsAnimation,
             prefetchByteLimit: prefetchByteLimit,
+            framePool: framePool,
             activityContext: .platform,
         )
     }
@@ -100,10 +110,12 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     init(
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
+        framePool: ImageAnimationFramePool = .shared,
         activityContext: ActivityContext,
     ) {
         self.playsAnimation = playsAnimation
         self.prefetchByteLimit = prefetchByteLimit
+        self.framePool = framePool
         self.activityContext = activityContext
         let imageView = ActivityImageView()
         self.imageView = imageView
@@ -130,6 +142,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         guard let player = ImageAnimationPlayer(
             container: container,
             prefetchByteLimit: prefetchByteLimit,
+            framePool: framePool,
             onImageChange: { [weak self, token] image in
                 guard let self, playerToken === token else { return }
                 imageView.image = image

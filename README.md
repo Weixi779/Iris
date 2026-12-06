@@ -183,6 +183,35 @@ Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍
 接入工程日志；回调包含读写阶段、请求 URL 和原始错误，可能并发调用，不保证主线程。
 取消和解码失败仍会结束加载，直接调用 Cache 的读写及清理方法仍然抛错。
 
+开发分支中，应用可以用 `ImageMemoryConfiguration` 统一分配一级缓存和动图帧池的预算。
+在应用装配时创建一份配置、一个缓存实例和一个帧池，UIKit 和 SwiftUI 共用该帧池。
+
+```swift
+import Iris
+import IrisAnimation
+import IrisCache
+
+let mib = 1024 * 1024
+let memory = try ImageMemoryConfiguration(
+    total: .bytes(64 * mib),
+    animationFrames: .fractionOfTotal(0.125)
+)
+let caches = try await DefaultImageCaches(memoryConfiguration: memory)
+let pipeline = ImagePipeline(networkClient: URLSessionClient(), imageCache: caches.imageCache)
+
+// 在 MainActor 上装配 renderer。每个 UIKit 图片视图使用自己的 renderer。
+let framePool = ImageAnimationFramePool(memoryConfiguration: memory)
+let uiKitRenderer = AnimatedImageViewRenderer(framePool: framePool)
+let swiftUIRenderer = AnimatedNetworkImageRenderer(framePool: framePool)
+```
+
+默认总额为 64 MiB，一级缓存分到 56 MiB，动图帧池分到 8 MiB。
+`total` 也支持 `.physicalMemoryFraction(0.015, maximumBytes: 128 * mib)`，先计算并限制总额，再分配给两个缓存。
+`animationFrames` 支持 `.bytes(...)`。设为 `.bytes(0)` 时，帧池仍合并同帧解码，完成的帧不留在池内。
+一级缓存沿用 LRU。帧池基于整套帧的大小决定是否保留，最后一个活跃 Player 离开即回收该动图帧。
+当前展示帧、单帧预取和解码临时内存属于播放开销。
+单独调用 `DefaultImageCaches(memoryByteLimit:)` 仍配置一级缓存的独立上限。
+
 ## Processor
 
 支持在请求中传入有序 `ImageProcessor`，在解码之后执行：
