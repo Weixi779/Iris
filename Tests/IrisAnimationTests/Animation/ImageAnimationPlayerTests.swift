@@ -297,7 +297,7 @@ private struct PlayerFixture {
     }
 }
 
-private actor ControlledPlayerFrameReader: ImageFrameReader {
+actor ControlledPlayerFrameReader: ImageFrameReader {
     private struct PendingCall {
         let index: Int
         let continuation: CheckedContinuation<PlatformImage, Error>
@@ -412,7 +412,7 @@ private actor ControlledPlayerFrameReader: ImageFrameReader {
 }
 
 @MainActor
-private final class PlayerImageRecorder {
+final class PlayerImageRecorder {
     private(set) var images: [PlatformImage] = []
     private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
 

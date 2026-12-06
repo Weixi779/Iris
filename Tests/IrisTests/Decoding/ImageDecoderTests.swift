@@ -365,6 +365,7 @@ struct ImageIOAnimationDecodingTests {
         let animation = try #require(container.animation)
 
         #expect(animation.frameCount == 2)
+        #expect(animation.sharesDecodedFrames)
         #expect(
             animation.frameDurations
                 == [.milliseconds(50), .milliseconds(200)],

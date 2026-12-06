@@ -87,6 +87,8 @@ flowchart TD
     Animation --> SwiftUIReader["independent FrameReader"]
     UIKitReader --> UIKitPlayer
     SwiftUIReader --> SwiftUIPlayer
+    UIKitPlayer --> FramePool["shared ImageAnimationFramePool"]
+    SwiftUIPlayer --> FramePool
 
     DisplayLink["CADisplayLink"] --> UIKitPlayer
     TimelineView["TimelineView"] --> SwiftUIPlayer
@@ -95,7 +97,7 @@ flowchart TD
 ```
 
 - Container 与 ImageAnimation 可以被共享；它们不持有 Timer、当前帧或播放进度；
-- `ImageAnimation` 的副本共享一个进程内 instance identity；重新构造 `ImageAnimation` 会生成新的 identity。SwiftUI 动画 Renderer 只用它与即时图片引用、预取预算决定 Presentation Model 是否重建，它不是 Work Identity、Cache Key 或持久资源身份；
+- `ImageAnimation` 的副本共享一个进程内实例身份，重新构造时获得新身份。SwiftUI 动画 Renderer 用它判断是否重建 Presentation Model，帧池用它判断哪些 Player 在播放同一个动画；
 - 每个实际展示 Consumer 独占一个 Player；
 - 每个 Player 从 ImageAnimation 创建自己的 `ImageFrameReader`；
 - `IrisPresentation` 的加载 Token 与 `IrisAnimation` 的 Player/帧 Token 都属于展示实例，不进入 Pipeline 或 Cache；
@@ -330,7 +332,7 @@ stateDiagram-v2
 
 ### Frame Buffer
 
-首版不引入 Frame Cache protocol、LRU 或跨 Consumer 合并：
+每个 Player 管理自己的单帧预取：
 
 - 当前展示帧由 Player/UI 持有；
 - 只允许预取时间线上的一个未来帧；
@@ -342,7 +344,14 @@ stateDiagram-v2
 - inactive 与 stop 时丢弃预取，保留当前展示图片；
 - Buffer 状态直接由 MainActor Player 持有，不再增加一个 Actor。
 
-后续只有在真实 benchmark 显示单帧预取不足时，才重新讨论多帧 byte-budget、frame preparation policy 或专用缓存算法。
+### 共享帧池
+
+UIKit 和 SwiftUI 的 Player 共用 `ImageAnimationFramePool`。内置 GIF 和动态 WebP 以动画实例和帧索引共享同一份已解码图片。自定义 Reader 继续由各自的 Player 调用。
+
+- 帧池借用发起者的 Reader 解码。后续等待者加入同一任务，各自可以取消等待。最后一个等待者离开时取消底层任务，迟到结果由执行身份校验丢弃；
+- Player 开始播放或恢复时加入，暂停、离屏、结束或停止时离开。最后一个活跃 Player 离开时释放该动画在池内的成品帧，已经显示的图片可以继续由 Player 和视图持有；
+- 帧池默认保留至多 8 MiB 的成品帧。整组帧估算可放入预算时才保留播放过程中解出的帧，入池按位图的实际行字节数和高度计费，跨动画按 LRU 淘汰。解码结果即使没有入池也会交付给正式需求；
+- 8 MiB 只计帧池持有的位图。一级缓存仍按 64 MiB 管理即时图片、编码数据和元数据。Player 持有的池外位图以及解码临时分配另占用运行时内存。
 
 ### 播放失败
 
@@ -401,6 +410,7 @@ Sources/IrisPresentation/
 
 Sources/IrisAnimation/
 ├── Animation/
+│   ├── ImageAnimationFramePool.swift
 │   ├── ImageAnimationTimeline.swift
 │   └── ImageAnimationPlayer.swift
 ├── UIKit/

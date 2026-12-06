@@ -6,12 +6,14 @@
 //  Copyright © 2026 Iris. All rights reserved.
 //
 
+import Synchronization
+
 /// Synchronous registration and retirement inside the owning actor's isolation.
 /// Only the individual waiter's stream crosses that boundary.
-final class InFlightTasks<Key: Hashable, Output: Sendable> {
-    typealias Waiter = TaskWaiters<Output>.Waiter
+package final class InFlightTasks<Key: Hashable, Output: Sendable> {
+    package typealias Waiter = TaskWaiters<Output>.Waiter
 
-    final class Execution {
+    package final class Execution {
         fileprivate var task: Task<Void, Never>?
         fileprivate var waiters = TaskWaiters<Output>()
     }
@@ -19,11 +21,14 @@ final class InFlightTasks<Key: Hashable, Output: Sendable> {
     private var executions: [Key: Execution] = [:]
     var isEmpty: Bool { executions.isEmpty }
 
-    func join(_ key: Key, start: (Execution) -> Task<Void, Never>) -> Waiter {
+    package init() {}
+
+    package func join(_ key: Key, start: (Execution) -> Task<Void, Never>) -> Waiter {
         let execution: Execution
-        if let current = executions[key] {
+        if let current = executions[key], current.waiters.hasActiveWaiters {
             execution = current
         } else {
+            executions.removeValue(forKey: key)?.task?.cancel()
             execution = Execution()
             executions[key] = execution
             execution.task = start(execution)
@@ -31,64 +36,77 @@ final class InFlightTasks<Key: Hashable, Output: Sendable> {
         return execution.waiters.join()
     }
 
-    func leave(_ waiter: Waiter, for key: Key) {
+    package func leave(_ waiter: Waiter, for key: Key) {
         guard let execution = executions[key],
               execution.waiters.leave(waiter),
-              execution.waiters.isEmpty else { return }
+              !execution.waiters.hasActiveWaiters else { return }
         executions.removeValue(forKey: key)
         execution.task?.cancel()
     }
 
-    func finish(_ execution: Execution, for key: Key, with result: Result<Output, any Error>) {
-        guard executions[key] === execution else { return }
+    /// Returns whether the registered execution still had a waiter for its result.
+    @discardableResult
+    package func finish(_ execution: Execution, for key: Key, with result: Result<Output, any Error>) -> Bool {
+        guard executions[key] === execution else { return false }
         executions.removeValue(forKey: key)
+        let hasWaiters = execution.waiters.hasActiveWaiters
         execution.waiters.finish(with: result)
+        return hasWaiters
     }
 }
 
 /// One terminal result, with an independently cancellable wait for each caller.
-struct TaskWaiters<Output: Sendable> {
+package struct TaskWaiters<Output: Sendable> {
     typealias Stream = AsyncThrowingStream<Output, any Error>
 
-    final class Waiter: Sendable {
+    package final class Waiter: Sendable {
         private let stream: Stream
         fileprivate let continuation: Stream.Continuation
+        // A replacement can reach the owner before the cancelled task runs its defer.
+        private let cancelled = Mutex(false)
+
+        fileprivate var isCancelled: Bool { cancelled.withLock { $0 } }
 
         fileprivate init() {
             (stream, continuation) = Stream.makeStream(bufferingPolicy: .bufferingNewest(1))
         }
 
-        func value(isolation: isolated any Actor) async throws -> Output {
-            var iterator = stream.makeAsyncIterator()
-            let output: Output?
-            do {
-                output = try await iterator.next()
-            } catch {
+        package func value(isolation: isolated any Actor) async throws -> Output {
+            try await withTaskCancellationHandler {
+                var iterator = stream.makeAsyncIterator()
+                let output: Output?
+                do {
+                    output = try await iterator.next()
+                } catch {
+                    try Task.checkCancellation()
+                    throw error
+                }
                 try Task.checkCancellation()
-                throw error
+                guard let output else { throw CancellationError() }
+                return output
+            } onCancel: {
+                cancelled.withLock { $0 = true }
             }
-            try Task.checkCancellation()
-            guard let output else { throw CancellationError() }
-            return output
         }
     }
 
-    private var continuations: [ObjectIdentifier: Stream.Continuation] = [:]
-    var isEmpty: Bool { continuations.isEmpty }
+    private var waiters: [ObjectIdentifier: Waiter] = [:]
+    fileprivate var hasActiveWaiters: Bool { waiters.values.contains { !$0.isCancelled } }
 
     mutating func join() -> Waiter {
         let waiter = Waiter()
-        continuations[ObjectIdentifier(waiter)] = waiter.continuation
+        waiters[ObjectIdentifier(waiter)] = waiter
         return waiter
     }
 
     @discardableResult
     mutating func leave(_ waiter: Waiter) -> Bool {
-        continuations.removeValue(forKey: ObjectIdentifier(waiter)) != nil
+        waiters.removeValue(forKey: ObjectIdentifier(waiter)) != nil
     }
 
     mutating func finish(with result: Result<Output, any Error>) {
-        for continuation in continuations.values {
+        for waiter in waiters.values {
+            let continuation = waiter.continuation
             switch result {
             case let .success(output):
                 continuation.yield(output)
@@ -97,6 +115,6 @@ struct TaskWaiters<Output: Sendable> {
                 continuation.finish(throwing: error)
             }
         }
-        continuations.removeAll()
+        waiters.removeAll()
     }
 }

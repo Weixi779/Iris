@@ -47,7 +47,7 @@ extension ImageIODecodeInput {
         )
         let (retainedBytes, retainedOverflow) = data.count.addingReportingOverflow(durationBytes)
 
-        let animation = try ImageAnimation(
+        var animation = try ImageAnimation(
             frameDurations: frameDurations,
             repetition: repetition,
             estimatedRetainedByteCount: durationOverflow || retainedOverflow ? nil : retainedBytes,
@@ -60,6 +60,7 @@ extension ImageIODecodeInput {
                 configuration: configuration,
             )
         }
+        animation.sharesDecodedFrames = true
         return try decodedContainer(descriptor: descriptor, animation: animation)
     }
 }

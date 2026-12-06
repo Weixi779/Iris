@@ -30,6 +30,7 @@ final class ImageAnimationPlayer {
 
     private let animation: ImageAnimation
     private let frameReader: any ImageFrameReader
+    private let framePool: ImageAnimationFramePool
     private let timeline: ImageAnimationTimeline
     private let prefetchByteLimit: UInt
 
@@ -51,7 +52,7 @@ final class ImageAnimationPlayer {
                     startOrResumeIfPossible()
                 }
             } else {
-                pauseForIntent()
+                pausePlayback()
             }
         }
     }
@@ -62,7 +63,7 @@ final class ImageAnimationPlayer {
             if isActive {
                 startOrResumeIfPossible()
             } else {
-                pauseForLifecycle()
+                pausePlayback()
             }
         }
     }
@@ -70,6 +71,7 @@ final class ImageAnimationPlayer {
     private var elapsed: Duration = .zero
     private var lastTickTime: Duration?
     private var latestDesiredIndex = 0
+    private var pooledPlayback: ImageAnimationFramePool.Playback?
 
     private var frameToken = FrameToken()
     private var demandedTask: Task<Void, Never>?
@@ -85,6 +87,7 @@ final class ImageAnimationPlayer {
     init?(
         container: ImageContainer,
         prefetchByteLimit: UInt,
+        framePool: ImageAnimationFramePool = .shared,
         onImageChange: @escaping @MainActor (PlatformImage) -> Void,
         onRequiresTicksChange: @escaping @MainActor (Bool) -> Void,
     ) {
@@ -93,11 +96,16 @@ final class ImageAnimationPlayer {
         }
         self.animation = animation
         frameReader = animation.makeFrameReader()
+        self.framePool = framePool
         timeline = ImageAnimationTimeline(animation: animation)
         self.prefetchByteLimit = prefetchByteLimit
         currentImage = container.image
         self.onImageChange = onImageChange
         self.onRequiresTicksChange = onRequiresTicksChange
+    }
+
+    isolated deinit {
+        releaseFrameRequests()
     }
 
     func tick(at monotonicTime: Duration) {
@@ -115,8 +123,7 @@ final class ImageAnimationPlayer {
 
     func stop() {
         guard phase != .stopped else { return }
-        invalidateDemand()
-        invalidatePrefetch()
+        releaseFrameRequests()
         lastTickTime = nil
         phase = .stopped
         updateRequiresTicks()
@@ -134,6 +141,7 @@ final class ImageAnimationPlayer {
         case .ready:
             prepareFrame0()
         case .paused:
+            pooledPlayback = framePool.join(animation)
             phase = .playing
             lastTickTime = nil
             updateRequiresTicks()
@@ -143,32 +151,13 @@ final class ImageAnimationPlayer {
         }
     }
 
-    private func pauseForIntent() {
+    private func pausePlayback() {
         switch phase {
         case .preparingFrame0:
-            invalidateDemand()
-            invalidatePrefetch()
+            releaseFrameRequests()
             phase = .ready
         case .playing:
-            invalidateDemand()
-            invalidatePrefetch()
-            lastTickTime = nil
-            phase = .paused
-        case .ready, .paused, .finished, .failed, .stopped:
-            break
-        }
-        updateRequiresTicks()
-    }
-
-    private func pauseForLifecycle() {
-        switch phase {
-        case .preparingFrame0:
-            invalidateDemand()
-            invalidatePrefetch()
-            phase = .ready
-        case .playing:
-            invalidateDemand()
-            invalidatePrefetch()
+            releaseFrameRequests()
             lastTickTime = nil
             phase = .paused
         case .ready, .paused, .finished, .failed, .stopped:
@@ -198,6 +187,7 @@ final class ImageAnimationPlayer {
         lastTickTime = nil
         currentFrameIndex = nil
         latestDesiredIndex = 0
+        pooledPlayback = framePool.join(animation)
         phase = .preparingFrame0
         updateRequiresTicks()
         requestDemand(at: 0)
@@ -253,10 +243,9 @@ final class ImageAnimationPlayer {
         invalidatePrefetch()
         let token = frameToken
         demandedIndex = index
-        let frameReader = frameReader
-        demandedTask = Task { [weak self, frameReader, token] in
+        demandedTask = Task { [weak self, framePool, pooledPlayback, frameReader, token] in
             do {
-                let frame = try await frameReader.frame(at: index)
+                let frame = try await framePool.frame(at: index, for: pooledPlayback, using: frameReader)
                 guard !Task.isCancelled else { return }
                 self?.completeDemand(
                     .success(frame),
@@ -353,10 +342,9 @@ final class ImageAnimationPlayer {
         prefetchAttemptedAfterFrameIndex = currentFrameIndex
         let token = prefetchToken
         prefetchIndex = nextFrameIndex
-        let frameReader = frameReader
-        prefetchTask = Task { [weak self, frameReader, token] in
+        prefetchTask = Task { [weak self, framePool, pooledPlayback, frameReader, token] in
             do {
-                let frame = try await frameReader.frame(at: nextFrameIndex)
+                let frame = try await framePool.frame(at: nextFrameIndex, for: pooledPlayback, using: frameReader)
                 guard !Task.isCancelled else { return }
                 self?.completePrefetch(
                     .success(frame),
@@ -423,8 +411,7 @@ final class ImageAnimationPlayer {
 
     private func finish() {
         guard phase == .playing else { return }
-        invalidateDemand()
-        invalidatePrefetch()
+        releaseFrameRequests()
         lastTickTime = nil
         phase = .finished
         updateRequiresTicks()
@@ -432,11 +419,18 @@ final class ImageAnimationPlayer {
 
     private func fail() {
         guard phase != .stopped else { return }
-        invalidateDemand()
-        invalidatePrefetch()
+        releaseFrameRequests()
         lastTickTime = nil
         phase = .failed
         updateRequiresTicks()
+    }
+
+    private func releaseFrameRequests() {
+        invalidateDemand()
+        invalidatePrefetch()
+        guard let pooledPlayback else { return }
+        self.pooledPlayback = nil
+        framePool.leave(pooledPlayback)
     }
 
     private func invalidateDemand() {

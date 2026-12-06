@@ -10,12 +10,6 @@ import Foundation
 import Iris
 import Synchronization
 
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
-
 final class DefaultImageMemoryStore: ImageStoring {
     private struct Entry: Sendable {
         let container: ImageContainer
@@ -88,48 +82,11 @@ final class DefaultImageMemoryStore: ImageStoring {
     }
 
     private static func byteCost(of container: ImageContainer) -> Int? {
-        guard let bitmapCost = bitmapCost(of: container.image), bitmapCost > 0 else { return nil }
+        guard let bitmapCost = container.image.rasterByteCount, bitmapCost > 0 else { return nil }
         guard let animation = container.animation else { return bitmapCost }
         guard let animationCost = animation.estimatedRetainedByteCount else { return nil }
 
         let (total, overflow) = bitmapCost.addingReportingOverflow(animationCost)
         return overflow ? nil : total
-    }
-
-    private static func bitmapCost(of image: PlatformImage) -> Int? {
-        #if canImport(UIKit)
-        guard let bitmap = image.cgImage else { return nil }
-        let (cost, overflow) = bitmap.bytesPerRow.multipliedReportingOverflow(by: bitmap.height)
-        return overflow ? nil : cost
-        #elseif canImport(AppKit)
-        let representations = image.representations
-        guard !representations.isEmpty else { return nil }
-        // AppKit can retain a CGImage in a representation other than
-        // NSBitmapImageRep. Resolve a single raster representation through
-        // the public CGImage API without depending on its concrete class.
-        if representations.count == 1,
-           let representation = representations.first,
-           !(representation is NSBitmapImageRep) {
-            guard representation.pixelsWide > 0, representation.pixelsHigh > 0,
-                  let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else { return nil }
-            let (cost, overflow) = bitmap.bytesPerRow.multipliedReportingOverflow(by: bitmap.height)
-            return overflow ? nil : cost
-        }
-        var total = 0
-        for representation in representations {
-            guard let bitmap = representation as? NSBitmapImageRep else { return nil }
-            let (planeCost, planeOverflow) = bitmap.bytesPerRow.multipliedReportingOverflow(
-                by: bitmap.pixelsHigh,
-            )
-            let (cost, costOverflow) = planeCost.multipliedReportingOverflow(
-                by: bitmap.isPlanar ? bitmap.samplesPerPixel : 1,
-            )
-            let (sum, sumOverflow) = total.addingReportingOverflow(cost)
-            guard !planeOverflow, !costOverflow, !sumOverflow, cost > 0 else { return nil }
-            total = sum
-        }
-        return total
-        #endif
     }
 }

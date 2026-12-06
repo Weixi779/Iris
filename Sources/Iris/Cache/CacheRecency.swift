@@ -7,17 +7,19 @@
 //
 
 /// A value-owned linked order. Callers provide synchronization and own values.
-struct CacheRecency<Key: Hashable> {
+package struct CacheRecency<Key: Hashable> {
     private struct Link {
         var previous: Key?
         var next: Key?
     }
 
     private var links: [Key: Link] = [:]
-    private(set) var oldest: Key?
+    package private(set) var oldest: Key?
     private var newest: Key?
 
-    mutating func touch(_ key: Key) {
+    package init() {}
+
+    package mutating func touch(_ key: Key) {
         guard newest != key else { return }
         remove(key)
         links[key] = Link(previous: newest, next: nil)
@@ -26,7 +28,7 @@ struct CacheRecency<Key: Hashable> {
         newest = key
     }
 
-    mutating func remove(_ key: Key) {
+    package mutating func remove(_ key: Key) {
         guard let link = links.removeValue(forKey: key) else { return }
         if let previous = link.previous { links[previous]?.next = link.next }
         else { oldest = link.next }

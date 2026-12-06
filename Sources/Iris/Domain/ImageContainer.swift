@@ -50,6 +50,9 @@ public struct ImageAnimation: Sendable {
     private let identityToken = ImageAnimationIdentityToken()
     private let makeFrameReaderClosure: @Sendable () -> any ImageFrameReader
 
+    /// Only enable for factories whose readers produce equivalent images at the same index.
+    package internal(set) var sharesDecodedFrames = false
+
     /// Validates at least two positive durations with a representable sum.
     ///
     /// Pass the cost of retained inputs (such as encoded data and durations)

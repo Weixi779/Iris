@@ -9,6 +9,7 @@
 import CryptoKit
 import Dispatch
 import Foundation
+import Iris
 
 /// The serial queue owns all filesystem operations and mutable cache state.
 /// Queued operations run through completion/recovery even after cancellation.

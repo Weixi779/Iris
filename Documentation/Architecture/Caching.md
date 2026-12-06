@@ -228,7 +228,7 @@ Consumer 可以独立取消自己对外层 Load 的等待。最后一个 Consume
 
 `ImageCache` 在读写边界校验 `container.image`，系统平台能识别的动画表示会被拒绝写入，读取时视为 miss。Store conformer 负责保证自定义图片子类的即时展示图片也是静态的。
 
-默认内存 Store 直接保留容器。静图计位图成本，动图加上 `ImageAnimation.estimatedRetainedByteCount`。内置 GIF 与动态 WebP 的动画成本包含编码字节与帧元数据。无法估算、溢出或超出预算的候选跳过准入，Pipeline 照常交付结果。播放 FrameReader 与已解码动画帧由各个播放消费者持有。
+默认内存 Store 直接保留容器。静图计位图成本，动图加上 `ImageAnimation.estimatedRetainedByteCount`。内置 GIF 与动态 WebP 的动画成本包含编码字节与帧元数据。无法估算、溢出或超出预算的候选跳过准入，Pipeline 照常交付结果。播放 Reader 由各个 Player 持有，内置动画的共享解码和成品帧由 `IrisAnimation` 的 8 MiB 帧池管理。
 
 ## 非目标
 
