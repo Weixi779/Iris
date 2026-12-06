@@ -200,7 +200,7 @@ public final class ImagePipeline: Sendable {
     ) async throws -> ImageContainer {
         try Task.checkCancellation()
         guard !request.processors.isEmpty else { return container }
-        guard case .poster = container.animation,
+        guard container.animation == nil,
               !container.image.isStandardPlatformAnimation else {
             throw ImageProcessingError.unsupportedAnimation
         }
@@ -214,7 +214,7 @@ public final class ImagePipeline: Sendable {
                 image = try await processor.process(image)
             }
             try Task.checkCancellation()
-            return ImageContainer(image: image, animation: .poster)
+            return ImageContainer(image: image)
         }
     }
 }

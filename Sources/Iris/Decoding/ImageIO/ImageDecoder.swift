@@ -68,12 +68,11 @@ public struct ImageDecoder: ImageDecoding {
         guard let (source, descriptor) = try Self.openSource(from: data) else {
             return nil
         }
-        let animationKind = descriptor.animationKind
-        guard animationKind != .unsupported else {
-            throw ImageDecodingError.animatedImageSupportUnavailable
-        }
-        let animationSource: IrisAnimationSource? = if animationKind == .gif {
-            try IrisAnimationSource(
+        let animation: ImageAnimation? = switch descriptor.animationKind {
+        case .none:
+            nil
+        case let .supported(format):
+            try format.makeAnimation(
                 data: data,
                 source: source,
                 descriptor: descriptor,
@@ -81,8 +80,8 @@ public struct ImageDecoder: ImageDecoding {
                 displayScale: displayScale,
                 configuration: configuration,
             )
-        } else {
-            nil
+        case .unsupported:
+            throw ImageDecodingError.animatedImageSupportUnavailable
         }
         try Task.checkCancellation()
         let decoded = try source.decodedImage(
@@ -97,13 +96,7 @@ public struct ImageDecoder: ImageDecoding {
         )
         try Task.checkCancellation()
 
-        guard let animationSource else {
-            return ImageContainer(image: image, animation: .poster)
-        }
-        return ImageContainer(
-            image: image,
-            animation: .animated(try AnyImageAnimationSource(animationSource)),
-        )
+        return ImageContainer(image: image, animation: animation)
     }
 }
 
@@ -143,7 +136,7 @@ extension ImageDecoder {
             typeIdentifier: typeIdentifier,
             frameCount: frameCount,
         )
-        let descriptor = if animationKind == .gif {
+        let descriptor = if animationKind == .supported(.gif) {
             try ImageDescriptor(
                 gifData: data,
                 typeIdentifier: typeIdentifier,

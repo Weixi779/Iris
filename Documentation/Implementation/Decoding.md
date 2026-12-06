@@ -1,6 +1,6 @@
 # Decoding 实施方案
 
-> 状态：V1 的 ImageIO 静态解码、GIF 动画、动画 metadata 准入与 Pipeline 编排已经落地；SVG 等额外格式不属于 V1。
+> 状态为已实现 ImageIO 静图解码、GIF 与动态 WebP 解码、动画 metadata 准入和 Pipeline 编排。
 
 相关文档：[总体架构](../../ARCHITECTURE.md) · [Pipeline 技术架构](../Architecture/Pipeline.md) · [Caching 技术架构](../Architecture/Caching.md) · [Presentation / Animation 实施方案](Presentation.md) · [KeyedTaskCoalescer 实施方案](KeyedTaskCoalescer.md)
 
@@ -60,7 +60,7 @@ Data
 
 内置实现直接消费 Request 中已经规范化的 `pixelTarget`。没有 pixel target 时保持源像素；无论是否存在 pixel target，最终 PlatformImage 都使用显式 displayScale。Core `ImageRequest(url:)` convenience 为这条原图路径显式提供 `@1x`，不是 Decoder 自己猜测屏幕环境。
 
-静态图和 GIF 帧共享无状态 ImageIO primitive，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Pixel target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
+静态图与 GIF、动态 WebP 的帧共享 ImageIO 解码逻辑，依次完成 orientation、aspect-fit downsample、像素准入和结果上界校验。Pixel target 是最大边界而非精确尺寸，安全的 undersize 输出合法；Raster 默认不放大。
 
 `ImageDecoderConfiguration.maximumOutputPixelCount` 在像素创建前后都执行。`maximumAnimationFrameCount` 必须为正数，默认 `4_096`；Decoder 在获得 source frame count 后、分配 durations 等 O(frameCount) metadata 容器或开始逐帧扫描前拒绝超限动画，并在遍历每一帧前检查 Task cancellation。
 
@@ -71,14 +71,14 @@ Frame-count policy 只约束 Iris 自有的 O(frameCount) metadata 分配与查�
 ```text
 ImageContainer
 ├── image: PlatformImage
-└── animation
-    ├── poster
-    └── animated(source)
+└── animation: ImageAnimation?
 ```
 
-`image` 始终可立即展示。`.animated` 表示还存在格式无关的 Animation Source，不表示正在播放。
+`image` 始终可立即展示。非空的 `animation` 保存播放所需的元数据与 Reader 工厂。
 
-默认 GIF Source 保存 encoded Data、Descriptor、pixel target 与 displayScale。每个消费者建立自己的 `AnimationFrameReader` Actor 和 `CGImageSource`；Poster 与所有 Frame 使用相同 pixel target、准入和 scale。Decoder 负责格式特有的 metadata 提取与 frame-count admission；`IrisPresentation` 只负责通用加载与静态展示，选择 `IrisAnimation` 时才由后者消费已准入的时间线 metadata，并负责播放器、暂停恢复和 UI 播放生命周期。
+默认 Decoder 通过 `ImageIOAnimationFormat` 读取 GIF 与动态 WebP 的帧时长和循环次数，再构造 `ImageAnimation`。GIF 循环扩展给出额外重播次数，WebP 给出总播放次数，两者都转换为 `ImageAnimationRepetition`。
+
+内置 Reader 工厂捕获 encoded Data、Descriptor、pixel target 和 displayScale。每个消费者建立自己的 `AnimationFrameReader` actor，由它按需打开 `CGImageSource`。即时图片与所有帧采用同样的尺寸、准入和倍率。自定义 Decoder 可直接构造 `ImageAnimation` 并提供自己的 Reader 工厂。
 
 ## 并发与取消
 
@@ -95,13 +95,14 @@ ImageContainer
 - Data lookup/insert 的普通错误报告后降级：读取失败回源，写入失败仍交付已解码结果；取消后的 Data 返回不启动 Decode 或后续写入；
 - pixelTarget nil 时静态图、GIF Poster 与 Frame 保留 displayScale；
 - ImageIO 原尺寸、pixel-target downsample、orientation、undersize 与像素准入；
-- GIF 循环、Session 隔离、重复取帧和帧 detach；
+- GIF 和动态 WebP 的帧像素、循环、乱序与重复取帧，以及 WebP 局部帧的画布尺寸；
+- FrameReader 隔离、释放 ImageIO 缓存后的帧生命周期、APNG 拒绝路径；
 - 动画 frame-count 上下界、超限时不分配逐帧 metadata，以及 metadata 遍历期间取消；
 - Consumer 独立取消及最后 Consumer 取消。
 
 ## 后续
 
 - SVG 等额外格式 Decoder 只在未来出现真实 Consumer 后重新评估；V1 不实现格式插件或注册表；
-- APNG、WebP、HEICS 动画 Source；
+- APNG、HEICS 和 AVIS 动画解码；
 
 Decoding 不负责播放 UI；播放器、时钟与平台播放生命周期由可选的 `IrisAnimation` 实现。`IrisPresentation` 保持通用加载、Renderer 接口与静态默认展示。Processor 在解码后由 Pipeline 执行，详见[加工合同](../Architecture/Processing.md)。Decoding 不负责 Retry、Processor、渐进式公开 API、视频或通用 Event 流。

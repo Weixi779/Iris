@@ -162,7 +162,7 @@ struct ImageProcessingTests {
             if case ImageProcessingError.unsupportedAnimation = $0 { true } else { false }
         }
         let original = try await pipeline.image(for: featureRequest("animation"))
-        if case .animated = original.animation {} else { Issue.record("Animation was flattened") }
+        #expect(original.animation != nil)
         #expect(await client.started.names.count == 1)
         #expect(await calls.names.isEmpty)
     }

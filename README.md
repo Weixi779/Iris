@@ -11,7 +11,7 @@ Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async
 
 | Product | 职责 |
 | --- | --- |
-| `Iris` | Core Request、默认网络、ImageIO 静态图/GIF 解码、有序加工、批次预取与工作合并 |
+| `Iris` | Core Request、默认网络、ImageIO 静图及 GIF／动态 WebP 解码、有序加工、批次预取与工作合并 |
 | `IrisCache` | Cache Key、Store 合同、默认 LRU 内存/磁盘缓存与配置入口 |
 | `IrisPresentation` | SwiftUI/UIKit 加载 Host、静态默认展示与 Renderer 边界 |
 | `IrisAnimation` | 可选的动画播放、Timeline、Player 与 animated Renderer |

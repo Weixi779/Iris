@@ -30,7 +30,6 @@ struct NetworkImageViewTests {
                 containers: [
                     0x01: ImageContainer(
                         image: expectedImage,
-                        animation: .poster,
                     ),
                 ],
             ),
@@ -58,7 +57,7 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: image, animation: .poster),
+                    0x01: ImageContainer(image: image),
                 ],
             ),
             renderer: renderer,
@@ -94,8 +93,8 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: firstImage, animation: .poster),
-                    0x02: ImageContainer(image: secondImage, animation: .poster),
+                    0x01: ImageContainer(image: firstImage),
+                    0x02: ImageContainer(image: secondImage),
                 ],
             ),
             renderer: renderer,
@@ -136,7 +135,7 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: image, animation: .poster),
+                    0x01: ImageContainer(image: image),
                 ],
             ),
             renderer: renderer,
@@ -168,7 +167,7 @@ struct NetworkImageViewTests {
         await gate.succeed(with: Data([0x01]))
         let client = RoutingPresentationClient(gates: [TestURL.first: gate])
         let decoder = RecordingPresentationDecoder(
-            container: ImageContainer(image: image, animation: .poster),
+            container: ImageContainer(image: image),
         )
         let renderer = RecordingImageViewRenderer()
         let pipeline = ImagePipeline(
@@ -225,7 +224,7 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: image, animation: .poster),
+                    0x01: ImageContainer(image: image),
                 ],
             ),
             renderer: renderer,
@@ -256,7 +255,7 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: image, animation: .poster),
+                    0x01: ImageContainer(image: image),
                 ],
             ),
             renderer: renderer,
@@ -285,7 +284,7 @@ struct NetworkImageViewTests {
             pipeline: presentationPipeline(
                 client: client,
                 containers: [
-                    0x01: ImageContainer(image: image, animation: .poster),
+                    0x01: ImageContainer(image: image),
                 ],
             ),
             renderer: renderer,

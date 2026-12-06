@@ -10,7 +10,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-actor AnimationFrameReader: ImageAnimationSession {
+actor AnimationFrameReader: ImageFrameReader {
     private let data: Data
     private let descriptor: ImageDescriptor
     private let pixelTarget: PixelSize?
@@ -33,7 +33,7 @@ actor AnimationFrameReader: ImageAnimationSession {
         self.configuration = configuration
     }
 
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
+    func frame(at index: Int) async throws -> PlatformImage {
         try Task.checkCancellation()
         guard (0 ..< descriptor.frameCount).contains(index) else {
             throw ImageAnimationError.frameIndexOutOfBounds(
@@ -52,25 +52,19 @@ actor AnimationFrameReader: ImageAnimationSession {
         )
         try Task.checkCancellation()
 
-        // A GIF is an 8-bit display format. Rendering into a new RGB buffer
-        // detaches the frame from CGImageSource before its cache entry is
-        // removed, avoiding cross-thread source access by later UI rendering.
-        let detached = try detachedGIFFrame(decoded)
+        // Detach the 8-bit frame before removing its ImageIO cache entry.
+        // UI rendering can then use it independently of this reader.
+        let detached = try detachedFrame(decoded)
         try Task.checkCancellation()
 
-        return ImageAnimationFrame(
-            image: platformImage(
-                from: detached,
-                scale: displayScale,
-            ),
-        )
+        return platformImage(from: detached, scale: displayScale)
     }
 
     private func imageSource() throws -> CGImageSource {
         if let source { return source }
         guard let (source, reopenedDescriptor) = try ImageDecoder.openSource(from: data),
               reopenedDescriptor.frameCount == descriptor.frameCount,
-              reopenedDescriptor.animationKind == .gif
+              reopenedDescriptor.typeIdentifier == descriptor.typeIdentifier
         else {
             throw ImageDecodingError.corruptedData
         }
@@ -78,14 +72,15 @@ actor AnimationFrameReader: ImageAnimationSession {
         return source
     }
 
-    private func detachedGIFFrame(_ image: CGImage) throws -> CGImage {
+    private func detachedFrame(_ image: CGImage) throws -> CGImage {
         let (bytesPerRow, rowOverflow) = image.width.multipliedReportingOverflow(by: 4)
         let (_, bufferOverflow) = bytesPerRow.multipliedReportingOverflow(by: image.height)
         guard !rowOverflow, !bufferOverflow else {
             throw ImageDecodingError.invalidImageMetadata
         }
 
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+        let rgbColorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        guard let colorSpace = rgbColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                   data: nil,
                   width: image.width,

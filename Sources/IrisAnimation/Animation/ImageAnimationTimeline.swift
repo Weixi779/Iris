@@ -23,12 +23,12 @@ struct ImageAnimationTimeline {
     private let iterationDuration: Duration
     private let divisionChunks: [Duration]
 
-    init(source: AnyImageAnimationSource) {
-        frameCount = source.frameCount
-        repetition = source.repetition
+    init(animation: ImageAnimation) {
+        frameCount = animation.frameCount
+        repetition = animation.repetition
 
         var elapsed = Duration.zero
-        frameEndTimes = source.frameDurations.map { duration in
+        frameEndTimes = animation.frameDurations.map { duration in
             elapsed += duration
             return elapsed
         }

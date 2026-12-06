@@ -7,63 +7,8 @@
 //
 
 import Foundation
-import ImageIO
 
 enum GIFMetadata {
-    private static let fallbackFrameDuration: Duration = .milliseconds(100)
-    private static let minimumFrameDuration: TimeInterval = 0.011
-
-    static func frameDuration(
-        at index: Int,
-        in source: CGImageSource,
-    ) -> Duration {
-        guard let seconds = source.gifDelayTime(at: index),
-              seconds.isFinite,
-              seconds > minimumFrameDuration
-        else {
-            return fallbackFrameDuration
-        }
-
-        return .milliseconds(
-            max(1, Int64((seconds * 1_000).rounded())),
-        )
-    }
-
-    static func frameDurations(
-        in source: CGImageSource,
-        frameCount: Int,
-        maximumFrameCount: Int,
-    ) throws -> [Duration] {
-        try frameDurations(
-            frameCount: frameCount,
-            maximumFrameCount: maximumFrameCount,
-        ) { index in
-            frameDuration(at: index, in: source)
-        }
-    }
-
-    static func frameDurations(
-        frameCount: Int,
-        maximumFrameCount: Int,
-        durationAtIndex: (Int) -> Duration,
-    ) throws -> [Duration] {
-        guard frameCount <= maximumFrameCount else {
-            throw ImageDecodingError.animationFrameLimitExceeded(
-                maximumFrameCount: maximumFrameCount,
-                requestedFrameCount: frameCount,
-            )
-        }
-
-        var durations: [Duration] = []
-        durations.reserveCapacity(frameCount)
-        for index in 0 ..< frameCount {
-            try Task.checkCancellation()
-            durations.append(durationAtIndex(index))
-        }
-        try Task.checkCancellation()
-        return durations
-    }
-
     static func repetition(in data: Data) -> ImageAnimationRepetition {
         guard let loopCount = loopCount(in: data) else {
             return .finite(additionalRepeatCount: 0)
@@ -225,24 +170,5 @@ private struct GIFByteCursor {
 
     private var remainingCount: Int {
         bytes.count - offset
-    }
-}
-
-private extension CGImageSource {
-    func gifDelayTime(at index: Int) -> TimeInterval? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(
-            self,
-            index,
-            nil,
-        ) as? [CFString: Any],
-            let gif = properties[kCGImagePropertyGIFDictionary] as? [CFString: Any],
-            let delay = (
-                gif[kCGImagePropertyGIFUnclampedDelayTime]
-                    ?? gif[kCGImagePropertyGIFDelayTime],
-            ) as? NSNumber
-        else {
-            return nil
-        }
-        return delay.doubleValue
     }
 }

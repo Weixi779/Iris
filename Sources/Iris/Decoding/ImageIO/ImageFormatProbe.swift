@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 enum ImageFormatProbe {
     enum AnimationKind: Equatable {
         case none
-        case gif
+        case supported(ImageIOAnimationFormat)
         case unsupported
     }
 
@@ -36,15 +36,17 @@ enum ImageFormatProbe {
         }
         if typeIdentifier == UTType.gif.identifier
             || UTType(typeIdentifier)?.conforms(to: .gif) == true {
-            return .gif
+            return .supported(.gif)
+        }
+        if typeIdentifier == UTType.webP.identifier {
+            return .supported(.webP)
         }
 
         // A count greater than one can also mean pages (PDF/TIFF), which are
         // not animations. Only formats whose extra images carry animation
-        // semantics are rejected until their Source implementation lands.
+        // semantics are rejected until their animation decoding is implemented.
         let animatedTypeIdentifiers: Set<String> = [
             "public.png", // APNG at runtime still reports the PNG UTI.
-            "org.webmproject.webp",
             "public.heics",
             "public.avis",
         ]

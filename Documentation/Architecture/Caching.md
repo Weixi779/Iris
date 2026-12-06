@@ -14,7 +14,7 @@
 
 `DefaultImageCaches` 位于 `IrisCache`，持有同步 `imageCache` 和可选的异步 `dataCache`，并提供 `diskUsage` 与 `removeAll()`。内存 LRU、磁盘索引、文件系统边界与恢复由 Iris 自己实现，不引入外部包依赖。Latte 仅作为设计参考。
 
-- 静图和动图共用 64 MiB 默认内存预算与同一套 LRU。按插入时的位图及动画 Source 估算成本计费，成本未知、超限或零预算时跳过准入。预算覆盖缓存记账成本。
+- 静图和动图共用 64 MiB 默认内存预算与同一套 LRU。按插入时的位图及动画估算成本计费，成本未知、超限或零预算时跳过准入。预算覆盖缓存记账成本。
 - 磁盘由调用方显式提供独占目录，默认软预算 256 MiB；占用超过 95% 时按 LRU 清理到 90%。按临时文件的实际分配成本检查准入，超大候选不会替换旧值；临时分配和失败后的残留占用可能超过预算。
 - TTL 从最近一次成功写入计时，TTI 从最近一次成功读写计时，二者均可选，默认关闭。配置跟随实例；启动、读取和写入时按需清理，不添加定时器或应用生命周期监听。
 - Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target、display scale 与有序 Processor identifiers。不兼容的账号、Client 或解码配置由不同缓存实例和目录隔离。
@@ -224,11 +224,11 @@ Consumer 可以独立取消自己对外层 Load 的等待。最后一个 Consume
 
 ## 动画准入
 
-一级 `ImageCache` 按请求直接存取最终 `ImageContainer`。动图结果随即时图片保留已解析的 Source，每个播放器仍各自创建 Session。二级 `ImageDataCache` 保存原始编码数据，一级未命中时可以用它重新解码。非空加工链沿用当前动画拒绝语义。
+一级 `ImageCache` 按请求直接存取最终 `ImageContainer`。动图结果随即时图片保留 `ImageAnimation`，每个播放器各自创建 Reader。二级 `ImageDataCache` 保存原始编码数据，一级未命中时可以用它重新解码。非空加工链沿用当前动画拒绝语义。
 
 `ImageCache` 在读写边界校验 `container.image`，系统平台能识别的动画表示会被拒绝写入，读取时视为 miss。Store conformer 负责保证自定义图片子类的即时展示图片也是静态的。
 
-默认内存 Store 直接保留容器。静图计位图成本，动图加上 Source 的 `estimatedRetainedByteCount`，内置 GIF Source 包含编码字节与帧元数据。无法估算、溢出或超出预算的候选跳过准入，Pipeline 照常交付结果。播放 Session 与已解码动画帧由各个播放消费者持有。
+默认内存 Store 直接保留容器。静图计位图成本，动图加上 `ImageAnimation.estimatedRetainedByteCount`。内置 GIF 与动态 WebP 的动画成本包含编码字节与帧元数据。无法估算、溢出或超出预算的候选跳过准入，Pipeline 照常交付结果。播放 FrameReader 与已解码动画帧由各个播放消费者持有。
 
 ## 非目标
 

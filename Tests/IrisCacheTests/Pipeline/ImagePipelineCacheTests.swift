@@ -31,11 +31,11 @@ struct ImagePipelineCacheTests {
         let client = CacheClient(data: Data([0x02]))
         let decoder = CacheDecoder(
             outcome: .container(
-                ImageContainer(image: image, animation: .poster),
+                ImageContainer(image: image),
             ),
         )
         let request = try cacheRequest()
-        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
+        imageCache.insert(ImageContainer(image: image), for: request)
         imageStore.resetObservations()
         let pipeline = ImagePipeline(
             networkClient: client,
@@ -47,7 +47,7 @@ struct ImagePipelineCacheTests {
         let container = try await pipeline.image(for: request)
 
         #expect(container.image === image)
-        #expect(isPoster(container.animation))
+        #expect(container.animation == nil)
         #expect(imageStore.valueCount == 1)
         #expect(imageStore.insertCount == 0)
         #expect(await dataStore.valueCount == 0)
@@ -69,7 +69,7 @@ struct ImagePipelineCacheTests {
             store: CacheDataStore<Int>(data: Data([0x01])),
         )
         let request = try cacheRequest()
-        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
+        imageCache.insert(ImageContainer(image: image), for: request)
         let pipeline = ImagePipeline(
             networkClient: CacheClient(data: Data([0x02])),
             decoders: [
@@ -554,9 +554,7 @@ struct ImagePipelineCacheTests {
         let image = try TestImageFactory.platformImage()
         let container = ImageContainer(
             image: image,
-            animation: .animated(
-                try AnyImageAnimationSource(CacheAnimationSource()),
-            ),
+            animation: try cacheAnimation(),
         )
         let decoder = CacheDecoder(outcome: .container(container))
         let pipeline = ImagePipeline(
@@ -577,9 +575,9 @@ struct ImagePipelineCacheTests {
         let hit = try await pipeline.image(for: request)
 
         #expect(result.image === image)
-        #expect(!isPoster(result.animation))
+        #expect(result.animation != nil)
         #expect(hit.image === image)
-        #expect(!isPoster(hit.animation))
+        #expect(hit.animation != nil)
         #expect(await dataStore.valueCount == 1)
         #expect(await dataStore.insertCount == 0)
         #expect(imageStore.insertCount == 1)
@@ -621,10 +619,10 @@ struct ImagePipelineCacheTests {
         let dataStore = CacheDataStore<String>(data: nil)
         let clientData = Data([0x01, 0x02])
         let image = try TestImageFactory.platformImage()
-        let animation = try AnyImageAnimationSource(CacheAnimationSource())
+        let animation = try cacheAnimation()
         let container = ImageContainer(
             image: image,
-            animation: .animated(animation),
+            animation: animation,
         )
         let pipeline = ImagePipeline(
             networkClient: CacheClient(data: clientData),
@@ -644,10 +642,7 @@ struct ImagePipelineCacheTests {
         let hit = try await pipeline.image(for: request)
 
         #expect(hit.image === image)
-        guard case let .animated(source) = hit.animation else {
-            Issue.record("The image-cache hit should still be playable")
-            return
-        }
+        let source = try #require(hit.animation)
         #expect(source.instanceIdentity == animation.instanceIdentity)
         #expect(await dataStore.valueCount == 1)
         #expect(await dataStore.insertCount == 1)
@@ -658,8 +653,8 @@ struct ImagePipelineCacheTests {
     @Test("Unknown or oversized animation cost leaves the result uncached", arguments: [nil, 64 * 1024 * 1024] as [Int?])
     func animationOutsideMemoryBudgetStillLoads(estimate: Int?) async throws {
         let image = try TestImageFactory.platformImage()
-        let source = try AnyImageAnimationSource(CacheAnimationSource(estimatedRetainedByteCount: estimate))
-        let container = ImageContainer(image: image, animation: .animated(source))
+        let animation = try cacheAnimation(estimatedRetainedByteCount: estimate)
+        let container = ImageContainer(image: image, animation: animation)
         let caches = try await DefaultImageCaches()
         let pipeline = ImagePipeline(
             networkClient: CacheClient(data: Data([0x01])),
@@ -671,7 +666,7 @@ struct ImagePipelineCacheTests {
         let result = try await pipeline.image(for: request)
 
         #expect(result.image === image)
-        #expect(!isPoster(result.animation))
+        #expect(result.animation != nil)
         #expect(caches.imageCache.value(for: request) == nil)
     }
 
@@ -833,12 +828,12 @@ struct ImagePipelineCacheTests {
         }
         try await preparationStarted.wait()
 
-        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
+        imageCache.insert(ImageContainer(image: image), for: request)
         releasePreparation.signal()
 
         let container = try await consumer.value
         #expect(container.image === image)
-        #expect(isPoster(container.animation))
+        #expect(container.animation == nil)
         #expect(await client.preparationCount == 1)
         #expect(await client.responseCount == 0)
         #expect(await decoder.decodeCount == 0)
@@ -870,7 +865,7 @@ struct ImagePipelineCacheTests {
         _ = try await pipeline.image(for: request)
         let second = try await pipeline.image(for: request)
 
-        #expect(isPoster(second.animation))
+        #expect(second.animation == nil)
         #expect(await dataStore.valueCount == 1)
         #expect(await dataStore.insertCount == 1)
         #expect(await client.preparationCount == 1)
@@ -892,7 +887,7 @@ struct ImagePipelineCacheTests {
 
         let container = try await pipeline.image(for: cacheRequest())
 
-        #expect(isPoster(container.animation))
+        #expect(container.animation == nil)
         #expect(await client.preparationCount == 1)
         #expect(await client.responseCount == 1)
         #expect(await decoder.decodeCount == 1)
@@ -1116,7 +1111,7 @@ struct ImagePipelineCacheTests {
         let image = try TestImageFactory.platformImage()
         let firstDecoder = CacheDecoder(
             outcome: .container(
-                ImageContainer(image: image, animation: .poster),
+                ImageContainer(image: image),
             ),
         )
         let secondDecoder = CacheDecoder(
@@ -1162,12 +1157,12 @@ struct ImagePipelineCacheTests {
         let secondImage = try TestImageFactory.platformImage(width: 2, height: 2)
         let firstDecoder = CacheDecoder(
             outcome: .container(
-                ImageContainer(image: firstImage, animation: .poster),
+                ImageContainer(image: firstImage),
             ),
         )
         let secondDecoder = CacheDecoder(
             outcome: .container(
-                ImageContainer(image: secondImage, animation: .poster),
+                ImageContainer(image: secondImage),
             ),
         )
         let firstPipeline = ImagePipeline(
@@ -1218,16 +1213,7 @@ private func cacheRequest(
 private func posterContainer() throws -> ImageContainer {
     ImageContainer(
         image: try TestImageFactory.platformImage(),
-        animation: .poster,
     )
-}
-
-private func isPoster(_ animation: ImageAnimation) -> Bool {
-    if case .poster = animation {
-        true
-    } else {
-        false
-    }
 }
 
 private struct StringCacheKeyProvider: CacheKeyProviding {
@@ -1624,22 +1610,18 @@ private actor CacheDecoder: ImageDecoding {
     }
 }
 
-private struct CacheAnimationSource: ImageAnimationSource {
-    let frameDurations = [Duration.milliseconds(100), .milliseconds(100)]
-    let repetition = ImageAnimationRepetition.infinite
-    let estimatedRetainedByteCount: Int?
-
-    init(estimatedRetainedByteCount: Int? = nil) {
-        self.estimatedRetainedByteCount = estimatedRetainedByteCount
-    }
-
-    func makeSession() -> any ImageAnimationSession {
-        EmptyCacheAnimationSession()
+private func cacheAnimation(estimatedRetainedByteCount: Int? = nil) throws -> ImageAnimation {
+    try ImageAnimation(
+        frameDurations: [.milliseconds(100), .milliseconds(100)],
+        repetition: .infinite,
+        estimatedRetainedByteCount: estimatedRetainedByteCount,
+    ) {
+        EmptyCacheAnimationFrameReader()
     }
 }
 
-private actor EmptyCacheAnimationSession: ImageAnimationSession {
-    func frame(at index: Int) throws -> ImageAnimationFrame {
+private actor EmptyCacheAnimationFrameReader: ImageFrameReader {
+    func frame(at index: Int) throws -> PlatformImage {
         throw ImageAnimationError.frameIndexOutOfBounds(
             index: index,
             frameCount: 2,

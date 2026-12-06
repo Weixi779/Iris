@@ -32,11 +32,7 @@ struct ImagePipelineTests {
             try TestImageFactory.pixelSize(of: container.image)
                 == CGSize(width: 2, height: 1),
         )
-        if case .poster = container.animation {
-            // Expected.
-        } else {
-            Issue.record("A single-frame image must decode as a poster")
-        }
+        #expect(container.animation == nil, "A single-frame image must decode as a poster")
     }
 
     @Test("The Pipeline owns ordered decoder fallback")
@@ -44,7 +40,6 @@ struct ImagePipelineTests {
         let recorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkClient: ImmediatePipelineClient(data: Data([0x01])),
@@ -97,11 +92,7 @@ struct ImagePipelineTests {
 
         let container = try await pipeline.image(for: request)
 
-        if case .poster = container.animation {
-            // Expected.
-        } else {
-            Issue.record("A custom static format must produce a poster")
-        }
+        #expect(container.animation == nil, "A custom static format must produce a poster")
     }
 
     @Test("A claimed decoder failure stops fallback")
@@ -155,7 +146,6 @@ struct ImagePipelineTests {
         let decoderRecorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster,
         )
         let client = ControlledPipelineClient(
             data: Data([0x01]),
@@ -206,7 +196,6 @@ struct ImagePipelineTests {
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster,
             ),
             started: decodeStarted,
             release: releaseDecode,
@@ -248,7 +237,6 @@ struct ImagePipelineTests {
         let decoderRecorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkClient: client,
@@ -396,7 +384,7 @@ struct ImagePipelineTests {
         let resources = NetworkImageResources()
         let key = NetworkRequest.Identity(PipelineTestURL.value)
         let geometry = DecodeGeometry(ImageRequest(url: PipelineTestURL.value))
-        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let image = ImageContainer(image: try TestImageFactory.platformImage())
         let failure = NetworkRequest(identity: key) { throw URLError(.timedOut) }
         await #expect(throws: URLError(.timedOut)) {
             _ = try await resources.load(failure, geometry: geometry) { _ in
@@ -421,7 +409,7 @@ struct ImagePipelineTests {
             Issue.record("A failed decode retired a resource still used by another size")
             throw URLError(.badServerResponse)
         }
-        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let image = ImageContainer(image: try TestImageFactory.platformImage())
         let started = PipelineSignal()
         let release = PipelineSignal()
         let first = Task {
@@ -455,7 +443,6 @@ struct ImagePipelineTests {
         let recorder = PipelineDecoderRecorder()
         let container = ImageContainer(
             image: try TestImageFactory.platformImage(),
-            animation: .poster,
         )
         let pipeline = ImagePipeline(
             networkClient: client,
@@ -538,7 +525,7 @@ struct ImagePipelineTests {
         let resources = NetworkImageResources()
         let geometry = DecodeGeometry(ImageRequest(url: PipelineTestURL.value))
         let key = NetworkRequest.Identity(PipelineTestURL.value)
-        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let image = ImageContainer(image: try TestImageFactory.platformImage())
         let started = PipelineSignal()
         let release = PipelineSignal()
         let finished = PipelineSignal()
@@ -623,7 +610,6 @@ struct ImagePipelineTests {
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster,
             ),
             started: decodeStarted,
             release: releaseDecode,
@@ -719,7 +705,7 @@ struct ImagePipelineTests {
         let request = await client.request(for: url)
         let original = DecodeGeometry(ImageRequest(url: url))
         let thumbnail = DecodeGeometry(try ImageRequest(url: url, pixelTarget: PixelSize(width: 400, height: 400), displayScale: 1))
-        let image = ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster)
+        let image = ImageContainer(image: try TestImageFactory.platformImage())
         let remaining = Task { try await resources.load(request, geometry: original) { _ in image } }
         defer {
             client.releaseResponse.signal()
@@ -786,7 +772,6 @@ struct ImagePipelineTests {
         let decodeProbe = ControlledPipelineDecoderProbe(
             container: ImageContainer(
                 image: try TestImageFactory.platformImage(),
-                animation: .poster,
             ),
             started: decodeStarted,
             release: releaseDecode,
@@ -876,7 +861,7 @@ private actor GatedSizeDecoder: ImageDecoding {
         let (started, release) = width == 400 ? (started400, release400) : (started800, release800)
         started.signal()
         try await release.wait()
-        return ImageContainer(image: image, animation: .poster)
+        return ImageContainer(image: image)
     }
 }
 
@@ -973,7 +958,7 @@ private struct FakeQOIDecoder: ImageDecoding {
         guard data.starts(with: [0x71, 0x6F, 0x69, 0x66]) else {
             return nil
         }
-        return ImageContainer(image: image, animation: .poster)
+        return ImageContainer(image: image)
     }
 }
 

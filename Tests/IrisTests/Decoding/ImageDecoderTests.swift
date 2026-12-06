@@ -53,11 +53,7 @@ struct ImageDecoderTests {
         )
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 8, height: 4))
-        if case .poster = container.animation {
-            // Expected.
-        } else {
-            Issue.record("Expected a static result")
-        }
+        #expect(container.animation == nil, "Expected a static result")
     }
 
     @Test("Original-size decoding still applies the explicit display scale")
@@ -88,16 +84,12 @@ struct ImageDecoderTests {
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
 
-        if case .poster = container.animation {
-            // Expected.
-        } else {
-            Issue.record("Expected a multi-page document to use its first page")
-        }
+        #expect(container.animation == nil, "Expected a multi-page document to use its first page")
     }
 
     @Test(
         "Unsupported ImageIO animation formats are not treated as posters",
-        arguments: ["public.png", "org.webmproject.webp", "public.heics", "public.avis"],
+        arguments: ["public.png", "public.heics", "public.avis"],
     )
     func unsupportedAnimationType(typeIdentifier: String) {
         #expect(
@@ -106,6 +98,19 @@ struct ImageDecoderTests {
                 frameCount: 2,
             ) == .unsupported,
         )
+    }
+
+    @Test("APNG is still rejected as an unsupported animation")
+    func unsupportedAPNG() async throws {
+        // A two-frame PNG with an in-animation default image.
+        let data = try #require(Data(base64Encoded: """
+        iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAACGFjVEwAAAACAAAAA2qEwsoAAAAaZmNUTAAAAAAAAAAEAAAABAAAAAAA
+        AAAAAAEACgAAV3ID4QAAABJJREFUeJxj+M/A8B8ZM5AuAAA8QB/h4IF3tAAAABpmY1RMAAAAAQAAAAIAAAACAAAAAQAAAAEAAgAKAABT
+        fphwAAAAFGZkQVQAAAACeJxjYGD4/x+CoQwAP9IH+dYAwU0AAAAASUVORK5CYII=
+        """, options: .ignoreUnknownCharacters))
+        await #expect(throws: ImageDecodingError.animatedImageSupportUnavailable) {
+            _ = try await ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1)
+        }
     }
 
     @Test("Pixel-target downsampling preserves aspect ratio and platform scale")
@@ -341,35 +346,84 @@ struct ImageDecoderTests {
     }
 }
 
-@Suite("GIF animation decoding", .serialized)
-struct GIFAnimationDecodingTests {
-    @Test("GIF produces an animated source with decoded frames")
-    func animatedContainer() async throws {
-        let data = try TestImageFactory.animatedGIF(
-            durations: [0.05, 0.2],
-            rawLoopCount: 0,
+@Suite("ImageIO animation decoding", .serialized)
+struct ImageIOAnimationDecodingTests {
+    enum Format: CaseIterable {
+        case gif
+        case webP
+    }
+
+    @Test("GIF and WebP decode distinct frames by index and reuse the reader", arguments: Format.allCases)
+    func animatedContainer(format: Format) async throws {
+        let data = switch format {
+        case .gif: try TestImageFactory.animatedGIF(width: 8, height: 4)
+        case .webP: try animatedWebP()
+        }
+        let container = try await decodedContainer(
+            ImageDecoder().decode(data, pixelTarget: PixelSize(width: 4, height: 4), displayScale: 2),
         )
+        let animation = try #require(container.animation)
+
+        #expect(animation.frameCount == 2)
+        #expect(
+            animation.frameDurations
+                == [.milliseconds(50), .milliseconds(200)],
+        )
+        #expect(animation.estimatedDecodedByteCount(at: 0) == 32)
+        #expect(animation.estimatedDecodedByteCount(at: 1) == 32)
+
+        let frameReader = animation.makeFrameReader()
+        let second = try await frameReader.frame(at: 1)
+        let first = try await frameReader.frame(at: 0)
+        let secondAgain = try await frameReader.frame(at: 1)
+
+        let posterPixel = try TestImageFactory.firstPixel(of: container.image)
+        let firstPixel = try TestImageFactory.firstPixel(of: first)
+        let secondPixel = try TestImageFactory.firstPixel(of: second)
+        let repeatedPixel = try TestImageFactory.firstPixel(of: secondAgain)
+        #expect(posterPixel.red > posterPixel.blue)
+        #expect(firstPixel.red > firstPixel.blue)
+        #expect(secondPixel.blue > secondPixel.red)
+        #expect(repeatedPixel == secondPixel)
+        for image in [container.image, first, second, secondAgain] {
+            #expect(try TestImageFactory.pixelSize(of: image) == CGSize(width: 4, height: 2))
+            #expect(TestImageFactory.logicalSize(of: image) == CGSize(width: 2, height: 1))
+        }
+    }
+
+    @Test(
+        "WebP loop count describes total plays",
+        arguments: [
+            (UInt16(0), ImageAnimationRepetition.infinite),
+            (1, .finite(additionalRepeatCount: 0)),
+            (3, .finite(additionalRepeatCount: 2)),
+        ],
+    )
+    func webPRepetition(loopCount: UInt16, expected: ImageAnimationRepetition) async throws {
+        let data = try animatedWebP(loopCount: loopCount)
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
+        let animation = try #require(container.animation)
+        #expect(animation.repetition == expected)
+    }
 
-        #expect(source.frameCount == 2)
-        #expect(
-            source.frameDurations
-                == [.milliseconds(50), .milliseconds(200)],
+    @Test("WebP admits the full canvas when the first frame is a smaller patch")
+    func webPCanvasWithPartialFrames() async throws {
+        // Two 4×4 patches on an 8×4 canvas.
+        let data = try #require(Data(base64Encoded: """
+        UklGRoQAAABXRUJQVlA4WAoAAAASAAAABwAAAwAAQU5JTQYAAAAAAAAAAwBBTk1GKAAAAAAAAAAAAAMAAAMAADIAAAJWUDhMDwAAAC8D
+        wAAABxD9j/4HIqL/AQBBTk1GKAAAAAIAAAAAAAMAAAMAAMgAAAJWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA=
+        """, options: .ignoreUnknownCharacters))
+        let container = try await decodedContainer(
+            ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        #expect(source.estimatedDecodedByteCount(at: 0) == 32)
-        #expect(source.estimatedDecodedByteCount(at: 1) == 32)
-
-        let session = source.makeSession()
-        let first = try await session.frame(at: 0)
-        let second = try await session.frame(at: 1)
-
-        let firstPixel = try TestImageFactory.firstPixel(of: first.image)
-        let secondPixel = try TestImageFactory.firstPixel(of: second.image)
-        #expect(firstPixel.red > firstPixel.blue)
-        #expect(secondPixel.blue > secondPixel.red)
+        let animation = try #require(container.animation)
+        let reader = animation.makeFrameReader()
+        let second = try await reader.frame(at: 1)
+        #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 8, height: 4))
+        #expect(try TestImageFactory.pixelSize(of: second) == CGSize(width: 8, height: 4))
+        #expect(animation.estimatedDecodedByteCount(at: 1) == 128)
     }
 
     @Test("GIF poster and lazy frames retain scale without a pixel target")
@@ -382,9 +436,8 @@ struct GIFAnimationDecodingTests {
                 displayScale: 3,
             ),
         )
-        let frame = try await animatedSource(container.animation)
-            .makeSession()
-            .frame(at: 1)
+        let source = try #require(container.animation)
+        let frame = try await source.makeFrameReader().frame(at: 1)
 
         #expect(
             try TestImageFactory.pixelSize(of: container.image)
@@ -395,11 +448,11 @@ struct GIFAnimationDecodingTests {
                 == CGSize(width: 2, height: 1),
         )
         #expect(
-            try TestImageFactory.pixelSize(of: frame.image)
+            try TestImageFactory.pixelSize(of: frame)
                 == CGSize(width: 6, height: 3),
         )
         #expect(
-            TestImageFactory.logicalSize(of: frame.image)
+            TestImageFactory.logicalSize(of: frame)
                 == CGSize(width: 2, height: 1),
         )
     }
@@ -421,32 +474,33 @@ struct GIFAnimationDecodingTests {
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
+        let source = try #require(container.animation)
 
         #expect(source.repetition == expected)
     }
 
-    @Test("Each consumer receives an independent session")
-    func independentSessions() async throws {
+    @Test("Each consumer receives an independent frame reader")
+    func independentFrameReaders() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
-        let firstSession = source.makeSession()
-        let secondSession = source.makeSession()
+        let source = try #require(container.animation)
+        let firstFrameReader = source.makeFrameReader()
+        let secondFrameReader = source.makeFrameReader()
+        #expect(firstFrameReader !== secondFrameReader)
 
-        async let first = firstSession.frame(at: 1)
-        async let second = secondSession.frame(at: 0)
+        async let first = firstFrameReader.frame(at: 1)
+        async let second = secondFrameReader.frame(at: 0)
         let (firstFrame, secondFrame) = try await (first, second)
 
-        let firstPixel = try TestImageFactory.firstPixel(of: firstFrame.image)
-        let secondPixel = try TestImageFactory.firstPixel(of: secondFrame.image)
+        let firstPixel = try TestImageFactory.firstPixel(of: firstFrame)
+        let secondPixel = try TestImageFactory.firstPixel(of: secondFrame)
         #expect(firstPixel.blue > firstPixel.red)
         #expect(secondPixel.red > secondPixel.blue)
     }
 
-    @Test("A session can decode a frame again after its cache entry is removed")
+    @Test("A frame reader can decode a frame again after its cache entry is removed")
     func repeatedFrame() async throws {
         let data = try TestImageFactory.animatedGIF(
             durations: [0.05, 0.2],
@@ -454,49 +508,49 @@ struct GIFAnimationDecodingTests {
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let session = try animatedSource(container.animation).makeSession()
+        let frameReader = try #require(container.animation).makeFrameReader()
 
-        let first = try await session.frame(at: 0)
-        _ = try await session.frame(at: 1)
-        let repeated = try await session.frame(at: 0)
+        let first = try await frameReader.frame(at: 0)
+        _ = try await frameReader.frame(at: 1)
+        let repeated = try await frameReader.frame(at: 0)
 
-        let firstPixel = try TestImageFactory.firstPixel(of: first.image)
-        let repeatedPixel = try TestImageFactory.firstPixel(of: repeated.image)
+        let firstPixel = try TestImageFactory.firstPixel(of: first)
+        let repeatedPixel = try TestImageFactory.firstPixel(of: repeated)
         #expect(firstPixel.red == repeatedPixel.red)
         #expect(firstPixel.blue == repeatedPixel.blue)
     }
 
-    @Test("Overlapping requests on one session are actor-linearized")
-    func overlappingFramesOnOneSession() async throws {
+    @Test("Overlapping requests on one frame reader are actor-linearized")
+    func overlappingFramesOnOneFrameReader() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
-        let session = source.makeSession()
+        let source = try #require(container.animation)
+        let frameReader = source.makeFrameReader()
 
-        async let second = session.frame(at: 1)
-        async let first = session.frame(at: 0)
+        async let second = frameReader.frame(at: 1)
+        async let first = frameReader.frame(at: 0)
         let (firstFrame, secondFrame) = try await (first, second)
 
-        let firstPixel = try TestImageFactory.firstPixel(of: firstFrame.image)
-        let secondPixel = try TestImageFactory.firstPixel(of: secondFrame.image)
+        let firstPixel = try TestImageFactory.firstPixel(of: firstFrame)
+        let secondPixel = try TestImageFactory.firstPixel(of: secondFrame)
         #expect(firstPixel.red > firstPixel.blue)
         #expect(secondPixel.blue > secondPixel.red)
     }
 
-    @Test("A returned frame remains usable after its session is released")
+    @Test("A returned frame remains usable after its frame reader is released")
     func detachedFrameLifetime() async throws {
         let data = try TestImageFactory.animatedGIF()
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
-        var session: (any ImageAnimationSession)? = source.makeSession()
-        let frame = try await session!.frame(at: 1)
-        session = nil
+        let source = try #require(container.animation)
+        var frameReader: (any ImageFrameReader)? = source.makeFrameReader()
+        let frame = try await frameReader!.frame(at: 1)
+        frameReader = nil
 
-        let pixel = try TestImageFactory.firstPixel(of: frame.image)
+        let pixel = try TestImageFactory.firstPixel(of: frame)
         #expect(pixel.blue > pixel.red)
     }
 
@@ -513,13 +567,13 @@ struct GIFAnimationDecodingTests {
                 displayScale: 2,
             ),
         )
-        let source = try animatedSource(container.animation)
-        let frame = try await source.makeSession().frame(at: 1)
+        let source = try #require(container.animation)
+        let frame = try await source.makeFrameReader().frame(at: 1)
 
         #expect(try TestImageFactory.pixelSize(of: container.image) == CGSize(width: 4, height: 2))
-        #expect(try TestImageFactory.pixelSize(of: frame.image) == CGSize(width: 4, height: 2))
+        #expect(try TestImageFactory.pixelSize(of: frame) == CGSize(width: 4, height: 2))
         #expect(TestImageFactory.logicalSize(of: container.image) == CGSize(width: 2, height: 1))
-        #expect(TestImageFactory.logicalSize(of: frame.image) == CGSize(width: 2, height: 1))
+        #expect(TestImageFactory.logicalSize(of: frame) == CGSize(width: 2, height: 1))
         #expect(source.estimatedDecodedByteCount(at: 0) == 32)
         #expect(source.estimatedDecodedByteCount(at: 1) == 32)
     }
@@ -601,15 +655,27 @@ struct GIFAnimationDecodingTests {
         let container = try await decodedContainer(
             ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1),
         )
-        let source = try animatedSource(container.animation)
+        let source = try #require(container.animation)
 
         do {
-            _ = try await source.makeSession().frame(at: 2)
+            _ = try await source.makeFrameReader().frame(at: 2)
             Issue.record("Expected frame index rejection")
         } catch let error as ImageAnimationError {
             #expect(error == .frameIndexOutOfBounds(index: 2, frameCount: 2))
         }
     }
+}
+
+private func animatedWebP(loopCount: UInt16 = 3) throws -> Data {
+    // An 8×4 red frame (50 ms) followed by a blue frame (200 ms), encoded losslessly.
+    var data = try #require(Data(base64Encoded: """
+    UklGRoQAAABXRUJQVlA4WAoAAAASAAAABwAAAwAAQU5JTQYAAAAAAAAAAwBBTk1GKAAAAAAAAAAAAAcAAAMAADIAAAJWUDhMDwAAAC8H
+    wAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAcAAAMAAMgAAAJWUDhMDwAAAC8HwAAABxDR//4HIqL/AQA=
+    """, options: .ignoreUnknownCharacters))
+    // The ANIM chunk stores its 16-bit little-endian loop count at bytes 42–43.
+    data[42] = UInt8(truncatingIfNeeded: loopCount)
+    data[43] = UInt8(loopCount >> 8)
+    return data
 }
 
 private func decodedContainer(
@@ -619,15 +685,4 @@ private func decodedContainer(
         throw ImageDecodingError.unsupportedFormat
     }
     return result
-}
-
-private func animatedSource(
-    _ animation: ImageAnimation,
-) throws -> AnyImageAnimationSource {
-    switch animation {
-    case .poster:
-        throw ImageDecodingError.animatedImageSupportUnavailable
-    case let .animated(source):
-        return source
-    }
 }

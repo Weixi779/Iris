@@ -115,27 +115,15 @@ struct ImageAnimationTimelineTests {
         durations: [Duration],
         repetition: ImageAnimationRepetition,
     ) throws -> ImageAnimationTimeline {
-        let source = try AnyImageAnimationSource(
-            TimelineSource(
-                frameDurations: durations,
-                repetition: repetition,
-            ),
-        )
-        return ImageAnimationTimeline(source: source)
+        let animation = try ImageAnimation(frameDurations: durations, repetition: repetition) {
+            TimelineFrameReader()
+        }
+        return ImageAnimationTimeline(animation: animation)
     }
 }
 
-private struct TimelineSource: ImageAnimationSource {
-    let frameDurations: [Duration]
-    let repetition: ImageAnimationRepetition
-
-    func makeSession() -> any ImageAnimationSession {
-        TimelineSession()
-    }
-}
-
-private actor TimelineSession: ImageAnimationSession {
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
+private actor TimelineFrameReader: ImageFrameReader {
+    func frame(at index: Int) async throws -> PlatformImage {
         throw ImageAnimationError.frameIndexOutOfBounds(index: index, frameCount: 0)
     }
 }

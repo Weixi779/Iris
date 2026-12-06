@@ -89,10 +89,10 @@ final class DefaultImageMemoryStore: ImageStoring {
 
     private static func byteCost(of container: ImageContainer) -> Int? {
         guard let bitmapCost = bitmapCost(of: container.image), bitmapCost > 0 else { return nil }
-        guard case let .animated(source) = container.animation else { return bitmapCost }
-        guard let sourceCost = source.estimatedRetainedByteCount else { return nil }
+        guard let animation = container.animation else { return bitmapCost }
+        guard let animationCost = animation.estimatedRetainedByteCount else { return nil }
 
-        let (total, overflow) = bitmapCost.addingReportingOverflow(sourceCost)
+        let (total, overflow) = bitmapCost.addingReportingOverflow(animationCost)
         return overflow ? nil : total
     }
 

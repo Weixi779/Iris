@@ -212,7 +212,7 @@ private struct PresentationDecoder: ImageDecoding {
         pixelTarget: PixelSize?,
         displayScale: CGFloat,
     ) -> ImageContainer? {
-        ImageContainer(image: image, animation: .poster)
+        ImageContainer(image: image)
     }
 }
 

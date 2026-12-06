@@ -23,13 +23,13 @@ final class ImageAnimationPlayer {
 
     private struct BufferedFrame {
         let index: Int
-        let frame: ImageAnimationFrame
+        let frame: PlatformImage
     }
 
     private final class FrameToken: Sendable {}
 
-    private let source: AnyImageAnimationSource
-    private let session: any ImageAnimationSession
+    private let animation: ImageAnimation
+    private let frameReader: any ImageFrameReader
     private let timeline: ImageAnimationTimeline
     private let prefetchByteLimit: UInt
 
@@ -88,12 +88,12 @@ final class ImageAnimationPlayer {
         onImageChange: @escaping @MainActor (PlatformImage) -> Void,
         onRequiresTicksChange: @escaping @MainActor (Bool) -> Void,
     ) {
-        guard case let .animated(source) = container.animation else {
+        guard let animation = container.animation else {
             return nil
         }
-        self.source = source
-        session = source.makeSession()
-        timeline = ImageAnimationTimeline(source: source)
+        self.animation = animation
+        frameReader = animation.makeFrameReader()
+        timeline = ImageAnimationTimeline(animation: animation)
         self.prefetchByteLimit = prefetchByteLimit
         currentImage = container.image
         self.onImageChange = onImageChange
@@ -253,10 +253,10 @@ final class ImageAnimationPlayer {
         invalidatePrefetch()
         let token = frameToken
         demandedIndex = index
-        let session = session
-        demandedTask = Task { [weak self, session, token] in
+        let frameReader = frameReader
+        demandedTask = Task { [weak self, frameReader, token] in
             do {
-                let frame = try await session.frame(at: index)
+                let frame = try await frameReader.frame(at: index)
                 guard !Task.isCancelled else { return }
                 self?.completeDemand(
                     .success(frame),
@@ -275,7 +275,7 @@ final class ImageAnimationPlayer {
     }
 
     private func completeDemand(
-        _ result: Result<ImageAnimationFrame, Error>,
+        _ result: Result<PlatformImage, Error>,
         at index: Int,
         token: FrameToken,
     ) {
@@ -299,15 +299,15 @@ final class ImageAnimationPlayer {
     }
 
     private func acceptDemandedFrame(
-        _ frame: ImageAnimationFrame,
+        _ frame: PlatformImage,
         at index: Int,
     ) {
         guard isActive, isPlayRequested else { return }
 
         currentFrameIndex = index
         prefetchAttemptedAfterFrameIndex = nil
-        currentImage = frame.image
-        onImageChange?(frame.image)
+        currentImage = frame
+        onImageChange?(frame)
 
         if phase == .preparingFrame0 {
             elapsed = .zero
@@ -342,7 +342,7 @@ final class ImageAnimationPlayer {
 
         guard bufferedFrame?.index != nextFrameIndex,
               prefetchIndex != nextFrameIndex,
-              let byteCount = source.estimatedDecodedByteCount(at: nextFrameIndex),
+              let byteCount = animation.estimatedDecodedByteCount(at: nextFrameIndex),
               let unsignedByteCount = UInt(exactly: byteCount),
               unsignedByteCount <= prefetchByteLimit
         else {
@@ -353,10 +353,10 @@ final class ImageAnimationPlayer {
         prefetchAttemptedAfterFrameIndex = currentFrameIndex
         let token = prefetchToken
         prefetchIndex = nextFrameIndex
-        let session = session
-        prefetchTask = Task { [weak self, session, token] in
+        let frameReader = frameReader
+        prefetchTask = Task { [weak self, frameReader, token] in
             do {
-                let frame = try await session.frame(at: nextFrameIndex)
+                let frame = try await frameReader.frame(at: nextFrameIndex)
                 guard !Task.isCancelled else { return }
                 self?.completePrefetch(
                     .success(frame),
@@ -384,7 +384,7 @@ final class ImageAnimationPlayer {
     }
 
     private func completePrefetch(
-        _ result: Result<ImageAnimationFrame, Error>,
+        _ result: Result<PlatformImage, Error>,
         at index: Int,
         token: FrameToken,
     ) {

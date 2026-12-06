@@ -28,7 +28,7 @@ let container = try await pipeline.image(for: request)
 
 普通加工错误包装为 `ImageProcessingError.failed`，包含失败 Processor identifier 与原始错误。前一步失败后，不执行后面的 Processor。`CancellationError` 保持取消语义，不包装成加工错误。
 
-首版只加工静态图。非空加工链遇到 `.animated` 或系统可识别的动画图片时抛出 `unsupportedAnimation`；Processor 返回系统动画图片时抛出 `animatedOutput`。自定义 opaque 图片仍由操作实现保证静态合同。空加工链完整保留动画及其 Source/Session，不把动画静默降为 poster。
+首版只加工静态图。非空加工链遇到非空的 `ImageContainer.animation` 或系统可识别的动画图片时抛出 `unsupportedAnimation`。Processor 返回系统动画图片时抛出 `animatedOutput`。自定义 opaque 图片由操作实现保证静态合同。空加工链交付完整的 `ImageContainer`。
 
 共享工作沿用 KeyedTaskCoalescer 的独立等待与取消规则。只取消当前 Consumer；最后一个 Consumer 离开才取消底层加工 Task。每一步调用前后检查取消；不可中断的同步像素工作需自行结束，迟到结果不再写入最终缓存。
 

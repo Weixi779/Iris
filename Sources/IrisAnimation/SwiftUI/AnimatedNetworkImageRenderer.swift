@@ -44,13 +44,8 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
 }
 
 struct AnimatedNetworkImageContentIdentity: Hashable {
-    private enum Animation: Hashable {
-        case poster
-        case animated(ObjectIdentifier)
-    }
-
     let image: ObjectIdentifier
-    private let animation: Animation
+    private let animation: ObjectIdentifier?
     let prefetchByteLimit: UInt
 
     init(
@@ -58,12 +53,7 @@ struct AnimatedNetworkImageContentIdentity: Hashable {
         prefetchByteLimit: UInt,
     ) {
         image = ObjectIdentifier(container.image)
-        animation = switch container.animation {
-        case .poster:
-            .poster
-        case let .animated(source):
-            .animated(source.instanceIdentity)
-        }
+        animation = container.animation?.instanceIdentity
         self.prefetchByteLimit = prefetchByteLimit
     }
 }

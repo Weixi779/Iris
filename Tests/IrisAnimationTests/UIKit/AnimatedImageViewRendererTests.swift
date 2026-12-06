@@ -79,7 +79,7 @@ struct AnimatedImageViewRendererTests {
         let renderer = AnimatedImageViewRenderer()
 
         renderer.display(
-            ImageContainer(image: poster, animation: .poster),
+            ImageContainer(image: poster),
         )
 
         #expect(renderer.imageView.image === poster)
@@ -91,16 +91,16 @@ struct AnimatedImageViewRendererTests {
         let poster = try TestImageFactory.platformImage(width: 1)
         let frame0 = try TestImageFactory.platformImage(width: 2)
         let frame1 = try TestImageFactory.platformImage(width: 3)
-        let session = ControlledAnimationSession(
+        let frameReader = ControlledAnimationFrameReader(
             frames: [
-                ImageAnimationFrame(image: frame0),
-                ImageAnimationFrame(image: frame1),
+                frame0,
+                frame1,
             ],
         )
         let renderer = AnimatedImageViewRenderer()
         let container = try animatedContainer(
             poster: poster,
-            session: session,
+            frameReader: frameReader,
         )
 
         renderer.display(container)
@@ -108,8 +108,8 @@ struct AnimatedImageViewRendererTests {
         #expect(!renderer.hasActiveDisplayLink)
 
         renderer.setActive(true)
-        await session.waitUntilRequestStarted()
-        await session.releaseRequests()
+        await frameReader.waitUntilRequestStarted()
+        await frameReader.releaseRequests()
         await yieldUntil {
             renderer.imageView.image === frame0
                 && renderer.hasActiveDisplayLink
@@ -128,10 +128,10 @@ struct AnimatedImageViewRendererTests {
     func disabledPlaybackDoesNotStartAnimation() async throws {
         let poster = try TestImageFactory.platformImage(width: 1)
         let frame0 = try TestImageFactory.platformImage(width: 2)
-        let session = ControlledAnimationSession(
+        let frameReader = ControlledAnimationFrameReader(
             frames: [
-                ImageAnimationFrame(image: frame0),
-                ImageAnimationFrame(image: frame0),
+                frame0,
+                frame0,
             ],
         )
         let renderer = AnimatedImageViewRenderer(playsAnimation: false)
@@ -140,7 +140,7 @@ struct AnimatedImageViewRendererTests {
         renderer.display(
             try animatedContainer(
                 poster: poster,
-                session: session,
+                frameReader: frameReader,
             ),
         )
         for _ in 0..<10 {
@@ -149,7 +149,7 @@ struct AnimatedImageViewRendererTests {
 
         #expect(renderer.imageView.image === poster)
         #expect(!renderer.hasActiveDisplayLink)
-        #expect(await session.requestCount == 0)
+        #expect(await frameReader.requestCount == 0)
     }
 
     @Test("A replaced animation cannot overwrite the new poster")
@@ -157,10 +157,10 @@ struct AnimatedImageViewRendererTests {
         let oldPoster = try TestImageFactory.platformImage(width: 1)
         let lateFrame = try TestImageFactory.platformImage(width: 2)
         let replacement = try TestImageFactory.platformImage(width: 3)
-        let session = ControlledAnimationSession(
+        let frameReader = ControlledAnimationFrameReader(
             frames: [
-                ImageAnimationFrame(image: lateFrame),
-                ImageAnimationFrame(image: lateFrame),
+                lateFrame,
+                lateFrame,
             ],
         )
         let renderer = AnimatedImageViewRenderer()
@@ -168,17 +168,17 @@ struct AnimatedImageViewRendererTests {
         renderer.display(
             try animatedContainer(
                 poster: oldPoster,
-                session: session,
+                frameReader: frameReader,
             ),
         )
         renderer.setActive(true)
-        await session.waitUntilRequestStarted()
+        await frameReader.waitUntilRequestStarted()
 
         renderer.display(
-            ImageContainer(image: replacement, animation: .poster),
+            ImageContainer(image: replacement),
         )
-        await session.releaseRequests()
-        await session.waitUntilRequestCompleted()
+        await frameReader.releaseRequests()
+        await frameReader.waitUntilRequestCompleted()
         await Task.yield()
 
         #expect(renderer.imageView.image === replacement)
@@ -189,13 +189,13 @@ struct AnimatedImageViewRendererTests {
     func displayLinkDoesNotRetainRenderer() async throws {
         let poster = try TestImageFactory.platformImage(width: 1)
         let frame0 = try TestImageFactory.platformImage(width: 2)
-        let session = ControlledAnimationSession(
+        let frameReader = ControlledAnimationFrameReader(
             frames: [
-                ImageAnimationFrame(image: frame0),
-                ImageAnimationFrame(image: frame0),
+                frame0,
+                frame0,
             ],
         )
-        await session.releaseRequests()
+        await frameReader.releaseRequests()
 
         weak var weakRenderer: AnimatedImageViewRenderer?
         var renderer: AnimatedImageViewRenderer? = AnimatedImageViewRenderer()
@@ -203,11 +203,11 @@ struct AnimatedImageViewRendererTests {
         renderer?.display(
             try animatedContainer(
                 poster: poster,
-                session: session,
+                frameReader: frameReader,
             ),
         )
         renderer?.setActive(true)
-        await session.waitUntilRequestStarted()
+        await frameReader.waitUntilRequestStarted()
         await yieldUntil {
             renderer?.hasActiveDisplayLink == true
         }
@@ -220,14 +220,18 @@ struct AnimatedImageViewRendererTests {
 
     private func animatedContainer(
         poster: PlatformImage,
-        session: ControlledAnimationSession,
+        frameReader: ControlledAnimationFrameReader,
     ) throws -> ImageContainer {
-        let source = try AnyImageAnimationSource(
-            RendererAnimationSource(session: session),
-        )
+        let animation = try ImageAnimation(
+            frameDurations: [.milliseconds(100), .milliseconds(100)],
+            repetition: .infinite,
+            estimatedDecodedByteCount: { _ in 4 },
+        ) {
+            frameReader
+        }
         return ImageContainer(
             image: poster,
-            animation: .animated(source),
+            animation: animation,
         )
     }
 
@@ -240,36 +244,19 @@ struct AnimatedImageViewRendererTests {
     }
 }
 
-private struct RendererAnimationSource: ImageAnimationSource {
-    let frameDurations: [Duration] = [
-        .milliseconds(100),
-        .milliseconds(100),
-    ]
-    let repetition = ImageAnimationRepetition.infinite
-    let session: ControlledAnimationSession
-
-    func estimatedDecodedByteCount(at index: Int) -> Int? {
-        4
-    }
-
-    func makeSession() -> any ImageAnimationSession {
-        session
-    }
-}
-
-private actor ControlledAnimationSession: ImageAnimationSession {
-    private let frames: [ImageAnimationFrame]
+private actor ControlledAnimationFrameReader: ImageFrameReader {
+    private let frames: [PlatformImage]
     private let started = AnimationTestGate()
     private let release = AnimationTestGate()
     private let completed = AnimationTestGate()
 
     private(set) var requestCount = 0
 
-    init(frames: [ImageAnimationFrame]) {
+    init(frames: [PlatformImage]) {
         self.frames = frames
     }
 
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
+    func frame(at index: Int) async throws -> PlatformImage {
         requestCount += 1
         await started.open()
         await release.wait()

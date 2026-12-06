@@ -10,97 +10,59 @@ import Foundation
 
 public struct ImageContainer: Sendable {
     public let image: PlatformImage
-    public let animation: ImageAnimation
+    public let animation: ImageAnimation?
 
-    public init(image: PlatformImage, animation: ImageAnimation) {
+    public init(image: PlatformImage, animation: ImageAnimation? = nil) {
         self.image = image
         self.animation = animation
     }
 }
 
-public enum ImageAnimation: Sendable {
-    case poster
-    case animated(AnyImageAnimationSource)
-}
-
 public enum ImageAnimationRepetition: Hashable, Sendable {
     case infinite
+
+    /// Repetitions after the initial play. Zero plays the animation once.
     case finite(additionalRepeatCount: UInt)
 }
 
-/// A decoded platform image for one animation frame.
-public struct ImageAnimationFrame: Sendable {
-    public let image: PlatformImage
-
-    public init(image: PlatformImage) {
-        self.image = image
-    }
-}
-
-/// Per-consumer mutable decoding state for an animation source.
+/// Per-consumer mutable decoding state for an animation.
 ///
-/// A session must serve every valid index in its source's
+/// A reader must serve every valid index in its animation's
 /// `0..<frameDurations.count` range. Actor isolation protects that consumer's
-/// mutable state; sessions returned for different consumers must not share
+/// mutable state. Readers returned for different consumers must not share
 /// mutable playback or decoding state.
-public protocol ImageAnimationSession: Actor {
-    /// Decodes the frame at a valid source index.
-    func frame(at index: Int) async throws -> ImageAnimationFrame
+public protocol ImageFrameReader: Actor {
+    /// Decodes the frame at a valid index.
+    func frame(at index: Int) async throws -> PlatformImage
 }
 
-/// Immutable animation metadata plus a factory for per-consumer frame sessions.
-///
-/// `frameDurations` must contain at least two positive durations whose sum does
-/// not exceed `Duration.seconds(Int64.max)`.
-///
-/// `AnyImageAnimationSource` snapshots durations, repetition, and every frame
-/// estimate during initialization and throws `ImageAnimationError` when these
-/// admission rules are violated. `makeSession()` must return a new independent
-/// session for each consumer.
-public protocol ImageAnimationSource: Sendable {
-    /// Immutable presentation duration for each frame, in playback order.
-    var frameDurations: [Duration] { get }
-
-    /// The repetition behavior after the first complete iteration.
-    var repetition: ImageAnimationRepetition { get }
-
-    /// Estimated bytes retained with the source, including its encoded data
-    /// and frame durations. The container image and playback-session memory
-    /// are budgeted separately. Return `nil` if the cost is unknown.
-    var estimatedRetainedByteCount: Int? { get }
-
-    /// Returns a positive decoded-memory estimate, or `nil` when it is unknown.
-    ///
-    /// Type erasure calls this exactly once for each valid frame index.
-    func estimatedDecodedByteCount(at index: Int) -> Int?
-
-    /// Creates a new independent decoding session for one consumer.
-    func makeSession() -> any ImageAnimationSession
-}
-
-public extension ImageAnimationSource {
-    var frameCount: Int { frameDurations.count }
-
-    var estimatedRetainedByteCount: Int? { nil }
-
-    func estimatedDecodedByteCount(at index: Int) -> Int? {
-        nil
-    }
-}
-
-/// A validated immutable snapshot of an `ImageAnimationSource`.
-public struct AnyImageAnimationSource: ImageAnimationSource {
+/// Validated animation metadata and a factory for independent frame readers.
+public struct ImageAnimation: Sendable {
     public let frameDurations: [Duration]
     public let repetition: ImageAnimationRepetition
+    /// Includes the frame-estimate table. The container image and per-reader
+    /// memory are budgeted separately. `nil` indicates an unknown cost.
     public let estimatedRetainedByteCount: Int?
 
-    private let estimatedDecodedByteCounts: [Int?]
-    private let identityToken = ImageAnimationSourceIdentityToken()
-    private let makeSessionClosure: @Sendable () -> any ImageAnimationSession
+    public var frameCount: Int { frameDurations.count }
 
-    /// Snapshots the source metadata and validates its animation admission rules.
-    public init<Source: ImageAnimationSource>(_ source: Source) throws {
-        let frameDurations = source.frameDurations
+    private let estimatedDecodedByteCounts: [Int?]
+    private let identityToken = ImageAnimationIdentityToken()
+    private let makeFrameReaderClosure: @Sendable () -> any ImageFrameReader
+
+    /// Validates at least two positive durations with a representable sum.
+    ///
+    /// Pass the cost of retained inputs (such as encoded data and durations)
+    /// in `estimatedRetainedByteCount`. The initializer reads a positive
+    /// decoded byte estimate or `nil` once per valid frame index.
+    /// The factory must create a new independent reader for each consumer.
+    public init(
+        frameDurations: [Duration],
+        repetition: ImageAnimationRepetition,
+        estimatedRetainedByteCount: Int? = nil,
+        estimatedDecodedByteCount: (Int) -> Int? = { _ in nil },
+        makeFrameReader: @escaping @Sendable () -> any ImageFrameReader,
+    ) throws {
         guard frameDurations.count >= 2 else {
             throw ImageAnimationError.invalidFrameCount(frameDurations.count)
         }
@@ -119,7 +81,7 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
         var estimatedDecodedByteCounts: [Int?] = []
         estimatedDecodedByteCounts.reserveCapacity(frameDurations.count)
         for index in frameDurations.indices {
-            let byteCount = source.estimatedDecodedByteCount(at: index)
+            let byteCount = estimatedDecodedByteCount(index)
             if let byteCount, byteCount <= 0 {
                 throw ImageAnimationError.invalidEstimatedDecodedByteCount(
                     index: index,
@@ -130,18 +92,18 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
         }
 
         self.frameDurations = frameDurations
-        repetition = source.repetition
+        self.repetition = repetition
         self.estimatedDecodedByteCounts = estimatedDecodedByteCounts
-        if let estimate = source.estimatedRetainedByteCount, estimate >= 0 {
+        if let estimate = estimatedRetainedByteCount, estimate >= 0 {
             let (snapshotBytes, snapshotOverflow) = frameDurations.count.multipliedReportingOverflow(
                 by: MemoryLayout<Int?>.stride,
             )
             let (total, totalOverflow) = estimate.addingReportingOverflow(snapshotBytes)
-            estimatedRetainedByteCount = snapshotOverflow || totalOverflow ? nil : total
+            self.estimatedRetainedByteCount = snapshotOverflow || totalOverflow ? nil : total
         } else {
-            estimatedRetainedByteCount = nil
+            self.estimatedRetainedByteCount = nil
         }
-        makeSessionClosure = source.makeSession
+        makeFrameReaderClosure = makeFrameReader
     }
 
     public func estimatedDecodedByteCount(at index: Int) -> Int? {
@@ -151,8 +113,8 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
         return estimatedDecodedByteCounts[index]
     }
 
-    public func makeSession() -> any ImageAnimationSession {
-        makeSessionClosure()
+    public func makeFrameReader() -> any ImageFrameReader {
+        makeFrameReaderClosure()
     }
 
     package var instanceIdentity: ObjectIdentifier {
@@ -168,4 +130,4 @@ public enum ImageAnimationError: Error, Equatable, Sendable {
     case frameIndexOutOfBounds(index: Int, frameCount: Int)
 }
 
-private final class ImageAnimationSourceIdentityToken: Sendable {}
+private final class ImageAnimationIdentityToken: Sendable {}

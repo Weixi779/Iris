@@ -19,13 +19,13 @@ struct ImageAnimationPlayerTests {
         let fixture = try PlayerFixture(prefetchByteLimit: 0)
 
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
+        await fixture.frameReader.waitForCallCount(1)
 
         #expect(fixture.player.phase == .preparingFrame0)
         #expect(!fixture.player.requiresTicks)
         #expect(fixture.recorder.images.isEmpty)
 
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
 
         #expect(fixture.player.phase == .playing)
@@ -39,25 +39,25 @@ struct ImageAnimationPlayerTests {
     func slowDemandMakesProgress() async throws {
         let fixture = try PlayerFixture(prefetchByteLimit: 0)
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        await fixture.session.waitForCallCount(2)
+        await fixture.frameReader.waitForCallCount(2)
 
         fixture.player.tick(at: .milliseconds(2_100))
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
 
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
-        await fixture.session.waitForCallCount(3)
+        await fixture.frameReader.waitForCallCount(3)
 
         #expect(fixture.recorder.images[1] === fixture.frames[1])
-        #expect(await fixture.session.requestedIndices == [0, 1, 0])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1, 0])
 
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(3)
         fixture.player.stop()
     }
@@ -69,20 +69,20 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
-        await fixture.session.waitForCallCount(2)
+        await fixture.frameReader.waitForCallCount(2)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
 
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
 
         #expect(fixture.player.currentFrameIndex == 1)
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
         fixture.player.stop()
     }
 
@@ -93,21 +93,21 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 0,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        await fixture.session.waitForCallCount(2)
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.waitForCallCount(2)
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
 
         fixture.player.tick(at: .milliseconds(2_100))
 
         #expect(fixture.player.phase == .finished)
         #expect(!fixture.player.requiresTicks)
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
     }
 
     @Test("The last finite frame does not wrap prefetch to frame zero")
@@ -118,23 +118,23 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
-        await fixture.session.waitForCallCount(2)
+        await fixture.frameReader.waitForCallCount(2)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
         await Task.yield()
 
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
 
         fixture.player.tick(at: .milliseconds(2_100))
 
         #expect(fixture.player.phase == .finished)
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
     }
 
     @Test("The last finite iteration discards an earlier wrap prefetch")
@@ -145,29 +145,29 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
-        await fixture.session.waitForCallCount(2)
+        await fixture.frameReader.waitForCallCount(2)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
-        await fixture.session.waitForCallCount(3)
+        await fixture.frameReader.waitForCallCount(3)
 
-        #expect(await fixture.session.requestedIndices == [0, 1, 0])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1, 0])
 
         fixture.player.tick(at: .milliseconds(3_100))
-        await fixture.session.waitForCancellationCount(1)
+        await fixture.frameReader.waitForCancellationCount(1)
 
-        #expect(await fixture.session.cancelledIndices == [0])
+        #expect(await fixture.frameReader.cancelledIndices == [0])
         #expect(fixture.player.currentFrameIndex == 1)
         #expect(fixture.recorder.images.count == 2)
 
         let lateFrame = try TestImageFactory.platformImage(width: 4)
-        await fixture.session.succeedNext(at: 0, with: lateFrame)
-        await fixture.session.waitForCompletedCallCount(3)
+        await fixture.frameReader.succeedNext(at: 0, with: lateFrame)
+        await fixture.frameReader.waitForCompletedCallCount(3)
 
         #expect(fixture.player.currentFrameIndex == 1)
         #expect(fixture.player.currentImage === fixture.frames[1])
@@ -176,7 +176,7 @@ struct ImageAnimationPlayerTests {
         fixture.player.tick(at: .milliseconds(4_100))
 
         #expect(fixture.player.phase == .finished)
-        #expect(await fixture.session.requestedIndices == [0, 1, 0])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1, 0])
     }
 
     @Test("An inactive replay stays ready on the last successful frame")
@@ -186,14 +186,14 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 0,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
 
         fixture.player.tick(at: .zero)
         fixture.player.tick(at: .milliseconds(1_100))
-        await fixture.session.waitForCallCount(2)
-        await fixture.session.succeedNext(at: 1, with: fixture.frames[1])
+        await fixture.frameReader.waitForCallCount(2)
+        await fixture.frameReader.succeedNext(at: 1, with: fixture.frames[1])
         await fixture.recorder.waitForImageCount(2)
         fixture.player.tick(at: .milliseconds(2_100))
 
@@ -210,13 +210,13 @@ struct ImageAnimationPlayerTests {
         #expect(fixture.recorder.images.count == 2)
 
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(3)
+        await fixture.frameReader.waitForCallCount(3)
 
         #expect(fixture.player.phase == .preparingFrame0)
         #expect(fixture.player.currentImage === fixture.frames[1])
         #expect(fixture.recorder.images.count == 2)
 
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(3)
 
         #expect(fixture.player.phase == .playing)
@@ -233,18 +233,18 @@ struct ImageAnimationPlayerTests {
             prefetchByteLimit: 1,
         )
         fixture.player.isActive = true
-        await fixture.session.waitForCallCount(1)
-        await fixture.session.succeedNext(at: 0, with: fixture.frames[0])
+        await fixture.frameReader.waitForCallCount(1)
+        await fixture.frameReader.succeedNext(at: 0, with: fixture.frames[0])
         await fixture.recorder.waitForImageCount(1)
-        await fixture.session.waitForCallCount(2)
+        await fixture.frameReader.waitForCallCount(2)
 
-        await fixture.session.failNext(at: 1)
-        await fixture.session.waitForCompletedCallCount(2)
+        await fixture.frameReader.failNext(at: 1)
+        await fixture.frameReader.waitForCompletedCallCount(2)
 
         #expect(fixture.player.phase == .playing)
         #expect(fixture.player.requiresTicks)
         fixture.player.tick(at: .milliseconds(100))
-        #expect(await fixture.session.requestedIndices == [0, 1])
+        #expect(await fixture.frameReader.requestedIndices == [0, 1])
         fixture.player.stop()
     }
 }
@@ -252,7 +252,7 @@ struct ImageAnimationPlayerTests {
 @MainActor
 private struct PlayerFixture {
     let frames: [PlatformImage]
-    let session: ControlledPlayerSession
+    let frameReader: ControlledPlayerFrameReader
     let recorder: PlayerImageRecorder
     let player: ImageAnimationPlayer
 
@@ -267,20 +267,19 @@ private struct PlayerFixture {
             try TestImageFactory.platformImage(width: 2),
             try TestImageFactory.platformImage(width: 3),
         ]
-        let session = ControlledPlayerSession()
-        let source = try AnyImageAnimationSource(
-            ControlledPlayerSource(
-                frameDurations: durations,
-                repetition: repetition,
-                byteCounts: byteCounts,
-                session: session,
-            ),
-        )
+        let frameReader = ControlledPlayerFrameReader()
+        let animation = try ImageAnimation(
+            frameDurations: durations,
+            repetition: repetition,
+            estimatedDecodedByteCount: { byteCounts[$0] },
+        ) {
+            frameReader
+        }
         let recorder = PlayerImageRecorder()
         guard let player = ImageAnimationPlayer(
             container: ImageContainer(
                 image: poster,
-                animation: .animated(source),
+                animation: animation,
             ),
             prefetchByteLimit: prefetchByteLimit,
             onImageChange: { image in
@@ -292,31 +291,16 @@ private struct PlayerFixture {
         }
 
         self.frames = frames
-        self.session = session
+        self.frameReader = frameReader
         self.recorder = recorder
         self.player = player
     }
 }
 
-private struct ControlledPlayerSource: ImageAnimationSource {
-    let frameDurations: [Duration]
-    let repetition: ImageAnimationRepetition
-    let byteCounts: [Int?]
-    let session: ControlledPlayerSession
-
-    func estimatedDecodedByteCount(at index: Int) -> Int? {
-        byteCounts[index]
-    }
-
-    func makeSession() -> any ImageAnimationSession {
-        session
-    }
-}
-
-private actor ControlledPlayerSession: ImageAnimationSession {
+private actor ControlledPlayerFrameReader: ImageFrameReader {
     private struct PendingCall {
         let index: Int
-        let continuation: CheckedContinuation<ImageAnimationFrame, Error>
+        let continuation: CheckedContinuation<PlatformImage, Error>
     }
 
     private(set) var requestedIndices: [Int] = []
@@ -327,7 +311,7 @@ private actor ControlledPlayerSession: ImageAnimationSession {
     private(set) var cancelledIndices: [Int] = []
     private var cancellationWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
 
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
+    func frame(at index: Int) async throws -> PlatformImage {
         requestedIndices.append(index)
         resumeSatisfiedCallCountWaiters()
         do {
@@ -377,7 +361,7 @@ private actor ControlledPlayerSession: ImageAnimationSession {
             return
         }
         let call = pendingCalls.remove(at: callIndex)
-        call.continuation.resume(returning: ImageAnimationFrame(image: image))
+        call.continuation.resume(returning: image)
     }
 
     func failNext(at index: Int) {

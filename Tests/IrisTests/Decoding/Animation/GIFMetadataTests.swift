@@ -42,6 +42,10 @@ struct GIFMetadataTests {
         )
     }
 
+}
+
+@Suite("ImageIO animation metadata")
+struct ImageIOAnimationMetadataTests {
     @Test("Frame limit rejects before per-frame metadata is read")
     func frameLimitPrecedesMetadataScan() {
         var scannedIndices: [Int] = []
@@ -52,7 +56,7 @@ struct GIFMetadataTests {
                 requestedFrameCount: 3,
             ),
         ) {
-            _ = try GIFMetadata.frameDurations(
+            _ = try ImageIOAnimationFormat.frameDurations(
                 frameCount: 3,
                 maximumFrameCount: 2,
             ) { index in
@@ -66,7 +70,7 @@ struct GIFMetadataTests {
     @Test("Frame metadata scan checks task cancellation between frames")
     func frameMetadataCancellation() async {
         let task = Task<[Duration], Error> {
-            try GIFMetadata.frameDurations(
+            try ImageIOAnimationFormat.frameDurations(
                 frameCount: 3,
                 maximumFrameCount: 3,
             ) { index in

@@ -27,12 +27,12 @@ flowchart BT
     Animation --> Presentation
 ```
 
-- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 KeyedTaskCoalescer 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及最终图片结果的校验。
+- `Iris` 是无 UI 的图片引擎。Request、PixelSize、Container、Platform Image、`ImageAnimation` 和 `ImageFrameReader` 的合同集中在 Core。Network、ImageIO 静图及 GIF／动态 WebP 解码、Pipeline 与 KeyedTaskCoalescer 围绕这些类型工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及最终图片结果的校验。
 - `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并通过 `DefaultImageCaches` 提供自有 LRU Memory/Disk Store、基本预算、过期配置和缓存管理。
 - `IrisPresentation` 依赖 `Iris`：拥有 URL/point-target 解析、加载替换与取消、静态默认展示，以及 UIKit/SwiftUI 共用的 Renderer 接口和 Host。
 - `IrisAnimation` 依赖 `Iris` 与 `IrisPresentation`：实现 Timeline、Player、animated UIKit/SwiftUI Renderer，以及每个展示 Consumer 的播放、平台时钟和 active 生命周期。
 
-`IrisCache` 与 `IrisPresentation` 彼此不依赖；`IrisAnimation` 只在选择动画 Renderer 时叠加到 `IrisPresentation` 之上。应用或上层组合入口先用 `IrisCache` 构造 Cache facade 并注入 `ImagePipeline`，再把配置完成的 Pipeline 交给 `IrisPresentation`；需要播放时额外导入 `IrisAnimation` 并选择 animated Renderer。当前不建立只装类型的 `IrisDomain` target；图片与动画 Source/Session 领域语言直接属于 `Iris`。
+`IrisCache` 与 `IrisPresentation` 彼此不依赖；`IrisAnimation` 只在选择动画 Renderer 时叠加到 `IrisPresentation` 之上。应用或上层组合入口先用 `IrisCache` 构造 Cache facade 并注入 `ImagePipeline`，再把配置完成的 Pipeline 交给 `IrisPresentation`；需要播放时额外导入 `IrisAnimation` 并选择 animated Renderer。当前不建立只装类型的 `IrisDomain` target；图片和动画领域类型直接属于 `Iris`。
 
 测试按产品 target 拆为 `IrisTests`、`IrisCacheTests`、`IrisPresentationTests` 与 `IrisAnimationTests`。`IrisTestSupport` 只承载跨测试 target 共享的 gate、图片 fixture 等辅助代码，不是产品 target，也不定义产品所有权。
 
@@ -83,9 +83,9 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 - 淘汰、准入与过期策略属于具体存储算法。通用 Store 协议不强制 TTL、TTI 或 LRU，因为某些算法本身已经共同决定准入和淘汰。
 - 容量预算应交给具体实现长期运行，而不是先提供巨大空间，再依赖通用过期规则补救。
 - encoded data 与 decoded/processed image 是不同成本的对象，应允许采用不同的存储和 Key 语义。
-- Pipeline 交付与一级缓存都使用完整的 `ImageContainer`。动图命中时复用即时图片和 Source，各消费者的播放状态与已解码帧仍由自己的播放层管理。
+- Pipeline 交付与一级缓存都使用完整的 `ImageContainer`。动图命中时复用即时图片和 ImageAnimation，各消费者的播放状态与已解码帧仍由自己的播放层管理。
 - `ImageCache` 在 endpoint 边界校验 `container.image`。系统平台能识别的动画表示会被拒绝写入，读取时视为 miss。自定义图片子类的静态语义由 Store conformer 保证。
-- 默认内存 Store 用同一份 64 MiB 预算和 LRU 计入静图位图与动图的即时图片、Source。成本未知或超限的结果照常交付给调用方。
+- 默认内存 Store 用同一份 64 MiB 预算和 LRU 管理静图与动图。每个条目计入即时图片位图，动图再加上 `ImageAnimation` 保留的编码数据和元数据。成本未知或超限的结果照常交付给调用方。
 - 动态图片的原始 encoded data 可以正常写入二级数据缓存；后续请求从数据重新解码 `image` 与动画信息。
 - 每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 后才生成至多一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
 - 未来若加入存储观测，至少应能回答命中、未命中、写入、淘汰、拒绝和 I/O 成本；最终事件模型尚未确定。
@@ -191,9 +191,9 @@ public protocol ImageDecoding: Sendable {
 
 Pipeline 初始化时取得完整、有序的 Decoder 数组；自定义数组是完整替换，不会隐式追加 `ImageDecoder`。Decoder 实例在 Pipeline 生命周期内复用，可能被多个 Decode Work 并发调用，其输出配置不得热变更。
 
-网络返回的 Data 与二级数据缓存命中的 Data 进入同一条 Decoder 链。格式扩展不再拆成 `ImageDataDecoder` 与 `ImageContainerProvider`，也不增加独立 Detector 或 ImageRepresentation 阶段；具体 Decoder 在内部完成格式探测、Platform Image 解码和 animation source 构造。
+网络返回的 Data 与二级数据缓存命中的 Data 进入同一条 Decoder 链。格式扩展不再拆成 `ImageDataDecoder` 与 `ImageContainerProvider`，也不增加独立 Detector 或 ImageRepresentation 阶段；具体 Decoder 在内部完成格式探测、Platform Image 解码和 ImageAnimation 构造。
 
-V1 的格式范围到当前内置的 ImageIO 静态解码与 GIF 动画为止。SVG、QOI 等额外格式不属于 V1：本版本不实现对应 Decoder，不引入格式插件或注册表，也不承担第三方格式依赖的多平台门禁。未来只有出现真实 Consumer 后，才基于现有有序 Decoder 数组重新评估具体格式。
+当前内置解码支持 ImageIO 静态图、GIF 和动态 WebP。SVG、QOI 等额外格式不属于 V1：本版本不实现对应 Decoder，不引入格式插件或注册表，也不承担第三方格式依赖的多平台门禁。未来只有出现真实 Consumer 后，才基于现有有序 Decoder 数组重新评估具体格式。
 
 默认 Decoder 的 `maximumAnimationFrameCount` 在读取 source frame count 后、分配 durations 等 O(frameCount) metadata 容器或逐帧扫描前做动画准入；默认值为 `4_096` 且必须为正数。扫描每一帧前检查 Task cancellation。该限制只约束 Iris 自有的 O(frameCount) metadata 工作，不声称能中断同步的 `CGImageSourceGetCount`，也不代表整个动画解码的累计内存预算。
 
@@ -242,38 +242,31 @@ NetworkImageLoadWorkIdentity
 
 ### ImageContainer 与 ImageAnimation
 
-当前冻结的领域形态是：`ImageContainer` 始终携带一个可展示的 `PlatformImage`，以及一个非空的 `ImageAnimation`。
+`ImageContainer` 始终携带一个可立即展示的 `PlatformImage`，并通过可选的 ImageAnimation 表达播放能力。
 
 ```text
 ImageContainer
 ├── image: PlatformImage
-└── ImageAnimation
-    ├── poster
-    └── animated(animation source)
+└── animation: ImageAnimation?
 ```
 
-`ImageAnimation` 只表达两种事实：
+`animation == nil` 表示当前结果只展示 `image`。非空的 ImageAnimation 表示结果可播放，播放进度由消费者自己的 Player 持有。解码结果决定这一能力。
 
-- `poster`：当前结果是确定的静态结果，只展示 `image`；
-- `animated`：当前结果同时具备格式无关的动画数据或取帧能力。
+对于静态结果，`image` 是最终图片。对于动态结果，它是播放前可立即展示的静态图片，通常来自首帧。
 
-`animated` 表示“能够播放”，不表示“正在播放”。这个状态由实际解码结果决定，而不是由 URL 后缀、MIME 猜测或原文件格式决定。
-
-`image` 就是 `image`，它在公共语义上不叫 poster 或封面。对于静态结果，它是最终图片；对于动态结果，它是无需播放器也能立即展示的 Platform Image，通常来自首帧，但不把“第零帧”写死为公共契约。Iris 不使用装有全部动画帧的 `UIImage` 作为这个字段。
-
-如果 source 实际只暴露一张可解码图片，或当前 Decoder/系统能力从未接管该格式的动画语义，Container 可以作为 `.poster` 返回，未来 Profiler 可以记录这一能力事实；一旦 Decoder 已识别多帧并接管动画，animation source 构造失败就是解码错误，不能静默退化为 `.poster`。Iris 不为这种差异增加 `posterOnly` 第三状态；连 `image` 也无法得到时同样是解码失败。
+只提供一张可解码图片的格式可以交付 `animation == nil` 的容器。如果 Decoder 已接管多帧动画的解码，构造 ImageAnimation 失败会向上交付解码错误。即时图片解码失败时同样交付错误。
 
 解码扩展与播放扩展必须保持职责分离：
 
-- Decoder 负责格式识别、静态结果编排，以及构造格式无关的 animation source；
-- animation source 保存可重新打开的 encoded resource 与不可变解码输入，并为每个消费者创建独立 Session；
-- 默认 ImageIO Session 的私有 `AnimationFrameReader` Actor 串行持有 `CGImageSource`，调用共享 primitive 逐帧解码；
+- Decoder 负责格式识别、静态结果编排，以及构造格式无关的 ImageAnimation；
+- `ImageAnimation` 保存时间线元数据和 Reader 工厂。内置工厂捕获 encoded resource 与解码参数，为每个消费者创建独立 `ImageFrameReader`；
+- 默认 ImageIO 的 `AnimationFrameReader` actor 串行持有 `CGImageSource`，调用共享 primitive 逐帧解码并交付 `PlatformImage`；
 - 播放扩展负责时钟、帧调度、播放生命周期和 UI 更新；
 - Decoder 不认识具体 UI Target、播放器或时间轴；
 - 播放器不认识 GIF、WebP、APNG 或具体 Decoder；
 - 两者共同依赖 Core 中的 Container 契约，但彼此不形成依赖。
 
-Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。Container 与动画 Source/Session 合同属于 `Iris`；通用加载 Host 和 Renderer 接口属于 `IrisPresentation`；Player、Timeline、animated Renderer 与播放生命周期属于依赖前两者的 `IrisAnimation`。
+Container 不持有 `ImageRequest`、UI Target、播放器、Timer 或某个 Consumer 的播放进度。Container、ImageAnimation 与 FrameReader 合同属于 `Iris`；通用加载 Host 和 Renderer 接口属于 `IrisPresentation`；Player、Timeline、animated Renderer 与播放生命周期属于依赖前两者的 `IrisAnimation`。
 
 ### ImageProcessor
 
@@ -390,7 +383,7 @@ KeyedTaskCoalescer
 - Core 中默认播放动画，或强制所有 UI 引入播放能力；
 - 按 GIF、WebP 等具体格式拆分展示入口；
 - 为“原资源可能是动态图片，但本次只得到首帧”增加第三种公开 Container 状态；
-- 在一级图片缓存或二级数据缓存中保存 `ImageContainer`、animation source 或播放状态；
+- 在二级数据缓存中保存解码结果，或在任一级缓存中保存播放状态；
 - 将 animated 结果中的 `image` 单独作为终态写入一级图片缓存；
 - 强制使用 HTTP Cache；
 - 在通用 Store 协议中强制 TTL、TTI、LRU 或某一种淘汰策略；

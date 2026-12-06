@@ -117,6 +117,15 @@ struct ImageDescriptor: Sendable {
 }
 
 extension PixelSize {
+    var estimatedRGBAByteCount: Int? {
+        let (pixelCount, pixelCountOverflow) = width.multipliedReportingOverflow(by: height)
+        guard !pixelCountOverflow else { return nil }
+
+        let (byteCount, byteCountOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        guard !byteCountOverflow else { return nil }
+        return Int(exactly: byteCount)
+    }
+
     var maximumDimension: UInt64 {
         max(width, height)
     }

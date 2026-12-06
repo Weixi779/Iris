@@ -35,27 +35,23 @@ struct AnimatedNetworkImageRendererTests {
         _ = view
     }
 
-    @Test("Animated content identity follows image, Source, and prefetch policy")
+    @Test("Animated content identity follows image, animation, and prefetch policy")
     func contentIdentity() throws {
         let image = try TestImageFactory.platformImage()
-        let firstSource = try AnyImageAnimationSource(
-            PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image),
-            ),
-        )
-        let replacementSource = try AnyImageAnimationSource(
-            PresentationAnimationSource(
-                session: PresentationAnimationSession(image: image),
-            ),
-        )
+        let firstAnimation = try ImageAnimation(frameDurations: [.seconds(1), .seconds(1)], repetition: .infinite) {
+            PresentationAnimationFrameReader(image: image)
+        }
+        let replacementAnimation = try ImageAnimation(frameDurations: [.seconds(1), .seconds(1)], repetition: .infinite) {
+            PresentationAnimationFrameReader(image: image)
+        }
         let firstContainer = ImageContainer(
             image: image,
-            animation: .animated(firstSource),
+            animation: firstAnimation,
         )
         let firstCopy = firstContainer
         let replacement = ImageContainer(
             image: image,
-            animation: .animated(replacementSource),
+            animation: replacementAnimation,
         )
 
         let identity = AnimatedNetworkImageContentIdentity(
@@ -90,7 +86,7 @@ struct AnimatedNetworkImageRendererTests {
     func poster() throws {
         let image = try TestImageFactory.platformImage()
         let model = NetworkImagePresentationModel(
-            container: ImageContainer(image: image, animation: .poster),
+            container: ImageContainer(image: image),
             prefetchByteLimit: 16 * 1024 * 1024,
         )
 
@@ -104,25 +100,25 @@ struct AnimatedNetworkImageRendererTests {
     func playbackPolicy() async throws {
         let poster = try TestImageFactory.platformImage()
         let firstFrame = try TestImageFactory.platformImage(width: 2)
-        let session = PresentationAnimationSession(image: firstFrame)
-        let source = try AnyImageAnimationSource(
-            PresentationAnimationSource(session: session),
-        )
+        let frameReader = PresentationAnimationFrameReader(image: firstFrame)
+        let animation = try ImageAnimation(frameDurations: [.seconds(1), .seconds(1)], repetition: .infinite) {
+            frameReader
+        }
         let model = NetworkImagePresentationModel(
             container: ImageContainer(
                 image: poster,
-                animation: .animated(source),
+                animation: animation,
             ),
             prefetchByteLimit: 0,
         )
 
         model.updatePlayback(isPlayRequested: false, isActive: true)
-        #expect(await session.requestedIndices.isEmpty)
+        #expect(await frameReader.requestedIndices.isEmpty)
 
         model.updatePlayback(isPlayRequested: true, isActive: true)
-        await session.frameRequested.wait()
+        await frameReader.frameRequested.wait()
 
-        #expect(await session.requestedIndices == [0])
+        #expect(await frameReader.requestedIndices == [0])
     }
 }
 
@@ -134,17 +130,7 @@ private struct AnimationEntryPointClient: NetworkClient {
     }
 }
 
-private struct PresentationAnimationSource: ImageAnimationSource {
-    let frameDurations: [Duration] = [.seconds(1), .seconds(1)]
-    let repetition = ImageAnimationRepetition.infinite
-    let session: PresentationAnimationSession
-
-    func makeSession() -> any ImageAnimationSession {
-        session
-    }
-}
-
-private actor PresentationAnimationSession: ImageAnimationSession {
+private actor PresentationAnimationFrameReader: ImageFrameReader {
     nonisolated let frameRequested = TestGate()
 
     private let image: PlatformImage
@@ -154,9 +140,9 @@ private actor PresentationAnimationSession: ImageAnimationSession {
         self.image = image
     }
 
-    func frame(at index: Int) async throws -> ImageAnimationFrame {
+    func frame(at index: Int) async throws -> PlatformImage {
         requestedIndices.append(index)
         await frameRequested.open()
-        return ImageAnimationFrame(image: image)
+        return image
     }
 }
