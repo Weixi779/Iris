@@ -30,14 +30,14 @@ struct ImageCacheTests {
 
         #expect(cache.value(for: request) == nil)
 
-        cache.insert(image, for: request)
+        cache.insert(ImageContainer(image: image, animation: .poster), for: request)
         let cached = try #require(cache.value(for: request))
-        #expect(cached === image)
+        #expect(cached.image === image)
 
         cache.removeValue(for: request)
         #expect(cache.value(for: request) == nil)
 
-        cache.insert(image, for: request)
+        cache.insert(ImageContainer(image: image, animation: .poster), for: request)
         cache.removeAll()
         #expect(cache.value(for: request) == nil)
     }
@@ -60,7 +60,7 @@ struct ImageCacheTests {
             scale: 3,
         )
 
-        cache.insert(image, for: original)
+        cache.insert(ImageContainer(image: image, animation: .poster), for: original)
 
         #expect(cache.value(for: differentTarget) == nil)
         #expect(cache.value(for: differentScale) == nil)
@@ -80,8 +80,8 @@ struct ImageCacheTests {
 
         #expect(provider.callCount == 1)
         #expect(access.value() == nil)
-        access.insert(image)
-        #expect(access.value() === image)
+        access.insert(ImageContainer(image: image, animation: .poster))
+        #expect(access.value()?.image === image)
         access.removeValue()
         #expect(provider.callCount == 1)
     }
@@ -113,11 +113,11 @@ struct ImageCacheTests {
             height: 2,
         )
 
-        firstCache.insert(firstImage, for: request)
-        secondCache.insert(secondImage, for: request)
+        firstCache.insert(ImageContainer(image: firstImage, animation: .poster), for: request)
+        secondCache.insert(ImageContainer(image: secondImage, animation: .poster), for: request)
 
-        #expect(firstCache.value(for: request) === firstImage)
-        #expect(secondCache.value(for: request) === secondImage)
+        #expect(firstCache.value(for: request)?.image === firstImage)
+        #expect(secondCache.value(for: request)?.image === secondImage)
 
         firstCache.removeAll()
 
@@ -133,7 +133,7 @@ struct ImageCacheTests {
         let request = try request()
         let animation = try standardPlatformAnimation()
 
-        cache.insert(animation, for: request)
+        cache.insert(ImageContainer(image: animation, animation: .poster), for: request)
 
         #expect(store.keys.isEmpty)
         #expect(cache.value(for: request) == nil)
@@ -150,7 +150,7 @@ struct ImageCacheTests {
             displayScale: request.displayScale,
         )
 
-        store.insert(try standardPlatformAnimation(), for: key)
+        store.insert(ImageContainer(image: try standardPlatformAnimation(), animation: .poster), for: key)
 
         #expect(store.keys == [key])
         #expect(cache.value(for: request) == nil)
@@ -180,9 +180,9 @@ struct ImageCacheTests {
         image.addRepresentation(first)
         image.addRepresentation(second)
 
-        cache.insert(image, for: request)
+        cache.insert(ImageContainer(image: image, animation: .poster), for: request)
 
-        #expect(cache.value(for: request) === image)
+        #expect(cache.value(for: request)?.image === image)
     }
     #endif
 

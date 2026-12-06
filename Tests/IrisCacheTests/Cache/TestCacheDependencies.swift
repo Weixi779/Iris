@@ -15,7 +15,7 @@ final class TestImageStore<Key: Hashable & Sendable>:
     @unchecked Sendable
 {
     private let lock = NSLock()
-    private var values: [Key: PlatformImage] = [:]
+    private var values: [Key: ImageContainer] = [:]
 
     var keys: [Key] {
         lock.lock()
@@ -23,16 +23,16 @@ final class TestImageStore<Key: Hashable & Sendable>:
         return Array(values.keys)
     }
 
-    func value(for key: Key) -> PlatformImage? {
+    func value(for key: Key) -> ImageContainer? {
         lock.lock()
         defer { lock.unlock() }
         return values[key]
     }
 
-    func insert(_ image: PlatformImage, for key: Key) {
+    func insert(_ container: ImageContainer, for key: Key) {
         lock.lock()
         defer { lock.unlock() }
-        values[key] = image
+        values[key] = container
     }
 
     func removeValue(for key: Key) {

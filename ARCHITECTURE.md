@@ -27,7 +27,7 @@ flowchart BT
     Animation --> Presentation
 ```
 
-- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 KeyedTaskCoalescer 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及静态图片准入。
+- `Iris` 是无 UI 的图片引擎与产品语言：共享的 Request、PixelSize、Container、Platform Image 与 `ImageAnimation` / Source / Session 合同集中在 Core；Network、ImageIO 静态/GIF Decoding、Pipeline 与 KeyedTaskCoalescer 围绕这套语言工作。它同时拥有 `ImageCache` / `ImageDataCache` facade、package-only Cache port/access identity，以及最终图片结果的校验。
 - `IrisCache` 依赖 `Iris`：拥有 Cache Key/Store 公共合同与配置完成 endpoint 的构造，并通过 `DefaultImageCaches` 提供自有 LRU Memory/Disk Store、基本预算、过期配置和缓存管理。
 - `IrisPresentation` 依赖 `Iris`：拥有 URL/point-target 解析、加载替换与取消、静态默认展示，以及 UIKit/SwiftUI 共用的 Renderer 接口和 Host。
 - `IrisAnimation` 依赖 `Iris` 与 `IrisPresentation`：实现 Timeline、Player、animated UIKit/SwiftUI Renderer，以及每个展示 Consumer 的播放、平台时钟和 active 生命周期。
@@ -72,21 +72,20 @@ Pipeline 负责把这些阶段组成一个闭环，并拥有：
 
 - 一级图片缓存与二级数据缓存具有不同的成本、并发模型与生命周期，不要求用一套对称接口强行统一。
 - 对外边界首先保证可替换；未来引入观测时，不应要求具体实现绑死 Pipeline。
-- `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存确定的静态 `PlatformImage`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期与 I/O；未来的细粒度观测也归属于 Store，但 Store 不认识 `ImageRequest`。
+- `IrisCache` 中的 `ImageStoring<Key>` 与 `ImageDataStoring<Key>` 是已知完整 Key 后的 keyed mechanism：前者同步保存最终 `ImageContainer`，后者异步读写 encoded `Data`。Store 拥有状态、并发安全、准入、淘汰、过期与 I/O；未来的细粒度观测也归属于 Store，但 Store 不认识 `ImageRequest`。
 - `Iris` 中的 `ImageCache` 与 `ImageDataCache` 是 request-facing `final class` facade。`IrisCache` 提供 Key Provider、Store 合同与 configured endpoint construction，通过 `Iris` 的 package-only port 将实现绑定为一个 scope；Pipeline 只持有配置完成的 facade。首版不再提供一个可替换整套 endpoint 语义的高层 Cache protocol。
 - 一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Client / 账号 / 资源 scope 上都代表可互换的最终图片。Pipeline 会在 Client 准备 Token、Header 和认证上下文之前查询 Image Cache，因此 Network Request Identity 不能补救错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace；仅创建不同 endpoint 只隔离进程内 Work，不能阻止共享 Store 上的物理 Key 冲突。
 - 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Pipeline 会在 Client 准备 Token、Header 和认证上下文之前查询 Data Cache；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Client 与账号 scope 都代表可互换的 encoded bytes。不兼容的 scope 必须使用稳定 namespaced Data Key 或不同 Store，独立 endpoint scope 同样不能隔离相同物理 Key。
 - 两类 Cache endpoint 的 Resource Key namespace 都只隔离 keyed access；共享同一 configured Store 同时表示共享 `removeAll` 的 bulk-clear domain。需要独立清空时必须使用不同 Store，或由具体 Store 自己拥有 namespace/物理目录及其清理范围。
-- 两类缓存都保留可定制的 Key，但 Value 由 Iris 固定：一级图片缓存固定为最终可展示的 `PlatformImage`，二级数据缓存固定为原始 encoded `Data`。用户不能将 Value 替换为 `ImageContainer` 或其他业务模型。
+- 两类缓存都保留可定制的 Key，但 Value 由 Iris 固定：一级图片缓存固定为最终 `ImageContainer`，二级数据缓存固定为原始 encoded `Data`。
 - “一级”和“二级”只表示 Pipeline 的访问语义。具体实现可以使用进程内存、文件、SQLite、远端存储或组合方案；只要满足对应协议，Iris 不关心其物理介质。
 - HTTP Cache 不作为 Iris 移动端缓存体系的默认核心；必要时可以由具体网络实现使用。
 - 淘汰、准入与过期策略属于具体存储算法。通用 Store 协议不强制 TTL、TTI 或 LRU，因为某些算法本身已经共同决定准入和淘汰。
 - 容量预算应交给具体实现长期运行，而不是先提供巨大空间，再依赖通用过期规则补救。
 - encoded data 与 decoded/processed image 是不同成本的对象，应允许采用不同的存储和 Key 语义。
-- `ImageContainer` 是 Pipeline 的运行时交付模型，不是缓存模型。Pipeline 根据最终结果决定是否写入存储，但不把动画、Consumer 或播放状态下沉给存储。
-- 最终 `ImageAnimation` 为 `poster` 时，Pipeline 可以将 `container.image` 写入一级图片缓存；为 `animated` 时，整个结果跳过一级图片缓存，包括其中的 `image`。
-- `ImageStoring` 的 Value 合同只允许静态图片。`ImageCache` 在 endpoint 边界拒绝系统平台能够识别的动态图写入，并把动态读取视为 miss；无法通用探测的自定义 `PlatformImage` 子类或 opaque representation 仍由 Store conformer 保证静态语义。
-- 一级图片缓存命中只可能代表确定的静态最终结果，因此 Pipeline 可以安全地将其重建为 `ImageContainer(image: cachedImage, animation: .poster)`。
+- Pipeline 交付与一级缓存都使用完整的 `ImageContainer`。动图命中时复用即时图片和 Source，各消费者的播放状态与已解码帧仍由自己的播放层管理。
+- `ImageCache` 在 endpoint 边界校验 `container.image`。系统平台能识别的动画表示会被拒绝写入，读取时视为 miss。自定义图片子类的静态语义由 Store conformer 保证。
+- 默认内存 Store 用同一份 64 MiB 预算和 LRU 计入静图位图与动图的即时图片、Source。成本未知或超限的结果照常交付给调用方。
 - 动态图片的原始 encoded data 可以正常写入二级数据缓存；后续请求从数据重新解码 `image` 与动画信息。
 - 每个公开 Load 先生成至多一次 Image Cache access snapshot 并完成 fast lookup；只有 miss 后才生成至多一次 Data Cache access snapshot。两类 snapshot 各自贯穿后续重查、读写和外层 Work Identity。持久 Cache Key 只负责定位值，不能单独授权 Network 或 Decode 工作合并。
 - 未来若加入存储观测，至少应能回答命中、未命中、写入、淘汰、拒绝和 I/O 成本；最终事件模型尚未确定。
@@ -300,7 +299,7 @@ Processor identifier 必须包含所有结果参数，顺序参与 Image Cache K
 - Iris 明确区分四个基础身份域，不能复用一个万能 Key：
   - `NetworkRequest.Identity` 标识 Pipeline 内的一次活跃网络资源。相等的身份允许在下载及其解码期间共享响应。每次调用 `.unique()` 都产生独立身份。
   - 持久 Data Cache Identity/Key 只负责定位、隔离和更新二级 encoded `Data`，允许用户定制；它本身不能证明某次读取拿到的 bytes 与另一份 snapshot 完全相同；
-  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Client / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，只服务静态 `PlatformImage` 驻留；
+  - 最终 Image Cache Key 在一个明确的 final-result compatibility domain 内，由包含 Client / 账号 / 资源 scope 的稳定资源身份、pixel target、display scale 与有序 Processor 结果语义构造，用于定位完整的 `ImageContainer`；
   - `EncodedDataWorkIdentity` 是不可持久化的 snapshot 证明，用于标识本代下载的输入或一次独立的磁盘读取；它服务 Decode/Process 等当前进程下游工作合并，不是 Cache Key；
 - 派生 Work Identity 只组合对应阶段所需的基础身份与结果语义：
   - `CachedImageLoadWorkIdentity = ImageDataCacheAccessIdentity + ImageCacheAccessIdentity? + pixelTarget + displayScale + ordered Processor identifiers`；

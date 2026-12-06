@@ -24,16 +24,67 @@ struct DefaultImageCachesTests {
         let second = try request("second")
         let third = try request("third")
 
-        caches.imageCache.insert(image, for: first)
-        caches.imageCache.insert(image, for: second)
-        #expect(caches.imageCache.value(for: first) === image)
-        caches.imageCache.insert(image, for: third)
+        caches.imageCache.insert(ImageContainer(image: image, animation: .poster), for: first)
+        caches.imageCache.insert(ImageContainer(image: image, animation: .poster), for: second)
+        #expect(caches.imageCache.value(for: first)?.image === image)
+        caches.imageCache.insert(ImageContainer(image: image, animation: .poster), for: third)
 
         #expect(caches.imageCache.value(for: second) == nil)
-        #expect(caches.imageCache.value(for: first) === image)
-        #expect(caches.imageCache.value(for: third) === image)
+        #expect(caches.imageCache.value(for: first)?.image === image)
+        #expect(caches.imageCache.value(for: third)?.image === image)
         #expect(caches.dataCache == nil)
         #expect(await caches.diskUsage == nil)
+    }
+
+    @Test("Static and animated results evict each other from one memory budget")
+    func staticAndAnimatedResultsShareMemoryBudget() async throws {
+        let data = try TestImageFactory.animatedGIF(width: 8, height: 8)
+        let decoded = try #require(await ImageDecoder().decode(data, pixelTarget: nil, displayScale: 1))
+        guard case let .animated(source) = decoded.animation else {
+            Issue.record("The GIF should decode as an animated result")
+            return
+        }
+        let sourceBytes = try #require(source.estimatedRetainedByteCount)
+        #expect(sourceBytes >= data.count)
+
+        let image = try TestImageFactory.platformImage(width: 8, height: 8)
+        let bitmap = try TestImageFactory.cgImage(width: 8, height: 8, color: .red)
+        let bitmapBytes = bitmap.bytesPerRow * bitmap.height
+        let caches = try await DefaultImageCaches(memoryByteLimit: bitmapBytes * 2 + sourceBytes - 1)
+        let still = ImageContainer(image: image, animation: .poster)
+        let animated = ImageContainer(image: image, animation: decoded.animation)
+        let stillRequest = try request("still")
+        let animatedRequest = try request("animated")
+
+        caches.imageCache.insert(still, for: stillRequest)
+        caches.imageCache.insert(animated, for: animatedRequest)
+        #expect(caches.imageCache.value(for: stillRequest) == nil)
+        #expect(caches.imageCache.value(for: animatedRequest)?.image === image)
+
+        caches.imageCache.insert(still, for: stillRequest)
+        #expect(caches.imageCache.value(for: stillRequest)?.image === image)
+        #expect(caches.imageCache.value(for: animatedRequest) == nil)
+    }
+
+    @Test("The default memory cache returns the same playable GIF result")
+    func defaultMemoryCacheReusesGIF() async throws {
+        let client = DefaultCachesClient(data: try TestImageFactory.animatedGIF())
+        let caches = try await DefaultImageCaches()
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
+        let request = try request("animation")
+
+        let first = try await pipeline.image(for: request)
+        let hit = try await pipeline.image(for: request)
+
+        #expect(hit.image === first.image)
+        guard case let .animated(source) = first.animation,
+              case let .animated(hitSource) = hit.animation
+        else {
+            Issue.record("Both results should remain playable")
+            return
+        }
+        #expect(hitSource.instanceIdentity == source.instanceIdentity)
+        #expect(await client.requestCount == 1)
     }
 
     @Test("An oversized memory candidate does not evict an admitted image")
@@ -45,13 +96,13 @@ struct DefaultImageCachesTests {
         )
         let first = try request("first")
         let second = try request("second")
-        caches.imageCache.insert(small, for: first)
+        caches.imageCache.insert(ImageContainer(image: small, animation: .poster), for: first)
         caches.imageCache.insert(
-            try TestImageFactory.platformImage(width: 128, height: 128),
+            ImageContainer(image: try TestImageFactory.platformImage(width: 128, height: 128), animation: .poster),
             for: second,
         )
 
-        #expect(caches.imageCache.value(for: first) === small)
+        #expect(caches.imageCache.value(for: first)?.image === small)
         #expect(caches.imageCache.value(for: second) == nil)
     }
 
@@ -66,24 +117,24 @@ struct DefaultImageCachesTests {
         let a = try request("a")
         let b = try request("b")
         let c = try request("c")
-        caches.imageCache.insert(first, for: a)
-        caches.imageCache.insert(first, for: b)
-        caches.imageCache.insert(replacement, for: a)
-        #expect(caches.imageCache.value(for: a) === replacement)
-        #expect(caches.imageCache.value(for: b) === first)
+        caches.imageCache.insert(ImageContainer(image: first, animation: .poster), for: a)
+        caches.imageCache.insert(ImageContainer(image: first, animation: .poster), for: b)
+        caches.imageCache.insert(ImageContainer(image: replacement, animation: .poster), for: a)
+        #expect(caches.imageCache.value(for: a)?.image === replacement)
+        #expect(caches.imageCache.value(for: b)?.image === first)
 
         caches.imageCache.removeValue(for: a)
-        caches.imageCache.insert(replacement, for: c)
+        caches.imageCache.insert(ImageContainer(image: replacement, animation: .poster), for: c)
         #expect(caches.imageCache.value(for: a) == nil)
-        #expect(caches.imageCache.value(for: b) === first)
-        #expect(caches.imageCache.value(for: c) === replacement)
+        #expect(caches.imageCache.value(for: b)?.image === first)
+        #expect(caches.imageCache.value(for: c)?.image === replacement)
     }
 
     @Test("A zero memory budget disables admission")
     func zeroMemoryBudget() async throws {
         let caches = try await DefaultImageCaches(memoryByteLimit: 0)
         let request = try request("zero")
-        caches.imageCache.insert(try TestImageFactory.platformImage(), for: request)
+        caches.imageCache.insert(ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster), for: request)
         #expect(caches.imageCache.value(for: request) == nil)
     }
 
@@ -193,7 +244,7 @@ struct DefaultImageCachesTests {
         let caches = try await DefaultImageCaches(disk: .init(directory: directory))
         let disk = try #require(caches.dataCache)
         let request = try request("clear")
-        caches.imageCache.insert(try TestImageFactory.platformImage(), for: request)
+        caches.imageCache.insert(ImageContainer(image: try TestImageFactory.platformImage(), animation: .poster), for: request)
         try await disk.insert(Data([1]), for: request.url)
         let foreignURL = directory.appendingPathComponent("unexpected.txt")
         try Data([2]).write(to: foreignURL)

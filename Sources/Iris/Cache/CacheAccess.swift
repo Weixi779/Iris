@@ -96,14 +96,14 @@ package struct ImageDataCacheAccessIdentity: Hashable, Sendable {
 package struct ImageCacheAccess: Sendable {
     package let identity: ImageCacheAccessIdentity
 
-    private let valueOperation: @Sendable () -> PlatformImage?
-    private let insertOperation: @Sendable (PlatformImage) -> Void
+    private let valueOperation: @Sendable () -> ImageContainer?
+    private let insertOperation: @Sendable (ImageContainer) -> Void
     private let removeValueOperation: @Sendable () -> Void
 
     package init(
         identity: ImageCacheAccessIdentity,
-        value: @escaping @Sendable () -> PlatformImage?,
-        insert: @escaping @Sendable (PlatformImage) -> Void,
+        value: @escaping @Sendable () -> ImageContainer?,
+        insert: @escaping @Sendable (ImageContainer) -> Void,
         removeValue: @escaping @Sendable () -> Void,
     ) {
         self.identity = identity
@@ -112,18 +112,18 @@ package struct ImageCacheAccess: Sendable {
         removeValueOperation = removeValue
     }
 
-    package func value() -> PlatformImage? {
-        guard let image = valueOperation(),
-              !image.isStandardPlatformAnimation
+    package func value() -> ImageContainer? {
+        guard let container = valueOperation(),
+              !container.image.isStandardPlatformAnimation
         else {
             return nil
         }
-        return image
+        return container
     }
 
-    package func insert(_ image: PlatformImage) {
-        guard !image.isStandardPlatformAnimation else { return }
-        insertOperation(image)
+    package func insert(_ container: ImageContainer) {
+        guard !container.image.isStandardPlatformAnimation else { return }
+        insertOperation(container)
     }
 
     package func removeValue() {

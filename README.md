@@ -164,7 +164,7 @@ let diskBytes = await caches.diskUsage
 try await caches.removeAll()
 ```
 
-内存预算按图片 bitmap 字节计算；磁盘预算按缓存数据文件的已观测分配空间计算，
+静图与动图共用内存预算，计入图片 bitmap 和动图 Source 的驻留估算。磁盘预算按缓存数据文件的已观测分配空间计算，
 不包含临时写入和目录元数据。`diskUsage` 等待此前文件操作完成后取快照，
 没有可用磁盘缓存时返回 `nil`。磁盘配置支持可选的 `timeToLive` / `timeToIdle`，
 默认都不启用。省略 `disk` 时只创建内存缓存；目录应位于应用 Caches 下，

@@ -110,8 +110,8 @@ struct ImageProcessingTests {
         for request in requests { _ = try await pipeline.image(for: request) }
 
         #expect(imageStore.keys.count == requests.count)
-        #expect(imageCache.value(for: requests[3]) === secondImage)
-        #expect(imageCache.value(for: requests[4]) === firstImage)
+        #expect(imageCache.value(for: requests[3])?.image === secondImage)
+        #expect(imageCache.value(for: requests[4])?.image === firstImage)
         #expect(await client.started.names.count == 1)
         #expect(try await dataCache.value(for: original.url) == data)
         #expect(Set(requests).count == requests.count)

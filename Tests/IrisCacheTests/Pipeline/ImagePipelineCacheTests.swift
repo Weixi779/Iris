@@ -35,7 +35,7 @@ struct ImagePipelineCacheTests {
             ),
         )
         let request = try cacheRequest()
-        imageCache.insert(image, for: request)
+        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
         imageStore.resetObservations()
         let pipeline = ImagePipeline(
             networkClient: client,
@@ -69,7 +69,7 @@ struct ImagePipelineCacheTests {
             store: CacheDataStore<Int>(data: Data([0x01])),
         )
         let request = try cacheRequest()
-        imageCache.insert(image, for: request)
+        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
         let pipeline = ImagePipeline(
             networkClient: CacheClient(data: Data([0x02])),
             decoders: [
@@ -546,8 +546,8 @@ struct ImagePipelineCacheTests {
         #expect(await decoder.decodeCount == 1)
     }
 
-    @Test("A cached animated result skips Memory and Network")
-    func cachedAnimatedResultSkipsMemoryAndNetwork() async throws {
+    @Test("Decoding cached animation data fills the image cache")
+    func cachedAnimationDataFillsImageCache() async throws {
         let imageStore = CacheImageStore()
         let dataStore = CacheDataStore<String>(data: Data([0x01]))
         let client = CacheClient(data: Data([0x02]))
@@ -572,13 +572,17 @@ struct ImagePipelineCacheTests {
             ),
         )
 
-        let result = try await pipeline.image(for: cacheRequest())
+        let request = try cacheRequest()
+        let result = try await pipeline.image(for: request)
+        let hit = try await pipeline.image(for: request)
 
         #expect(result.image === image)
         #expect(!isPoster(result.animation))
+        #expect(hit.image === image)
+        #expect(!isPoster(hit.animation))
         #expect(await dataStore.valueCount == 1)
         #expect(await dataStore.insertCount == 0)
-        #expect(imageStore.insertCount == 0)
+        #expect(imageStore.insertCount == 1)
         #expect(await client.preparationCount == 0)
         #expect(await client.responseCount == 0)
         #expect(await decoder.decodeCount == 1)
@@ -611,8 +615,8 @@ struct ImagePipelineCacheTests {
         #expect(imageStore.insertCount == 1)
     }
 
-    @Test("An animated result writes Data but skips Memory")
-    func animatedResultOnlyWritesData() async throws {
+    @Test("An animated result writes both cache levels and keeps its source identity")
+    func animatedResultWritesBothCacheLevels() async throws {
         let imageStore = CacheImageStore()
         let dataStore = CacheDataStore<String>(data: nil)
         let clientData = Data([0x01, 0x02])
@@ -635,12 +639,40 @@ struct ImagePipelineCacheTests {
             ),
         )
 
-        let result = try await pipeline.image(for: cacheRequest())
+        let request = try cacheRequest()
+        _ = try await pipeline.image(for: request)
+        let hit = try await pipeline.image(for: request)
 
-        #expect(!isPoster(result.animation))
+        #expect(hit.image === image)
+        guard case let .animated(source) = hit.animation else {
+            Issue.record("The image-cache hit should still be playable")
+            return
+        }
+        #expect(source.instanceIdentity == animation.instanceIdentity)
+        #expect(await dataStore.valueCount == 1)
         #expect(await dataStore.insertCount == 1)
         #expect(await dataStore.insertedData == clientData)
-        #expect(imageStore.insertCount == 0)
+        #expect(imageStore.insertCount == 1)
+    }
+
+    @Test("Unknown or oversized animation cost leaves the result uncached", arguments: [nil, 64 * 1024 * 1024] as [Int?])
+    func animationOutsideMemoryBudgetStillLoads(estimate: Int?) async throws {
+        let image = try TestImageFactory.platformImage()
+        let source = try AnyImageAnimationSource(CacheAnimationSource(estimatedRetainedByteCount: estimate))
+        let container = ImageContainer(image: image, animation: .animated(source))
+        let caches = try await DefaultImageCaches()
+        let pipeline = ImagePipeline(
+            networkClient: CacheClient(data: Data([0x01])),
+            decoders: [CacheDecoder(outcome: .container(container))],
+            imageCache: caches.imageCache,
+        )
+        let request = try cacheRequest()
+
+        let result = try await pipeline.image(for: request)
+
+        #expect(result.image === image)
+        #expect(!isPoster(result.animation))
+        #expect(caches.imageCache.value(for: request) == nil)
     }
 
     @Test("A Network Decode failure writes neither cache")
@@ -801,7 +833,7 @@ struct ImagePipelineCacheTests {
         }
         try await preparationStarted.wait()
 
-        imageCache.insert(image, for: request)
+        imageCache.insert(ImageContainer(image: image, animation: .poster), for: request)
         releasePreparation.signal()
 
         let container = try await consumer.value
@@ -1069,7 +1101,7 @@ struct ImagePipelineCacheTests {
         #expect(await dataStore.valueKeys == [outerRequest.url.absoluteString])
         #expect(await dataStore.insertedKeys == [outerRequest.url.absoluteString])
         #expect(imageStore.insertCount == 1)
-        #expect(imageCache.value(for: outerRequest) === innerImage.image)
+        #expect(imageCache.value(for: outerRequest)?.image === innerImage.image)
     }
 
     @Test("One ImageCache endpoint is one compatible Decode result domain")
@@ -1294,7 +1326,7 @@ private final class CacheKeyProviderProbe: @unchecked Sendable {
 
 private final class CacheImageStore: ImageStoring, @unchecked Sendable {
     private let lock = NSLock()
-    private var values: [ImageCacheKey<String>: PlatformImage] = [:]
+    private var values: [ImageCacheKey<String>: ImageContainer] = [:]
     private var valueCountStorage = 0
     private var insertCountStorage = 0
 
@@ -1310,18 +1342,18 @@ private final class CacheImageStore: ImageStoring, @unchecked Sendable {
         return insertCountStorage
     }
 
-    func value(for key: ImageCacheKey<String>) -> PlatformImage? {
+    func value(for key: ImageCacheKey<String>) -> ImageContainer? {
         lock.lock()
         defer { lock.unlock() }
         valueCountStorage += 1
         return values[key]
     }
 
-    func insert(_ image: PlatformImage, for key: ImageCacheKey<String>) {
+    func insert(_ container: ImageContainer, for key: ImageCacheKey<String>) {
         lock.lock()
         defer { lock.unlock() }
         insertCountStorage += 1
-        values[key] = image
+        values[key] = container
     }
 
     func removeValue(for key: ImageCacheKey<String>) {
@@ -1361,14 +1393,14 @@ private final class SnapshotImageStore: ImageStoring, @unchecked Sendable {
         return insertedKeysStorage
     }
 
-    func value(for key: ImageCacheKey<Int>) -> PlatformImage? {
+    func value(for key: ImageCacheKey<Int>) -> ImageContainer? {
         lock.lock()
         defer { lock.unlock() }
         valueKeysStorage.append(key)
         return nil
     }
 
-    func insert(_ image: PlatformImage, for key: ImageCacheKey<Int>) {
+    func insert(_ container: ImageContainer, for key: ImageCacheKey<Int>) {
         lock.lock()
         defer { lock.unlock() }
         insertedKeysStorage.append(key)
@@ -1595,6 +1627,11 @@ private actor CacheDecoder: ImageDecoding {
 private struct CacheAnimationSource: ImageAnimationSource {
     let frameDurations = [Duration.milliseconds(100), .milliseconds(100)]
     let repetition = ImageAnimationRepetition.infinite
+    let estimatedRetainedByteCount: Int?
+
+    init(estimatedRetainedByteCount: Int? = nil) {
+        self.estimatedRetainedByteCount = estimatedRetainedByteCount
+    }
 
     func makeSession() -> any ImageAnimationSession {
         EmptyCacheAnimationSession()

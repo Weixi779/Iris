@@ -67,7 +67,7 @@ public final class ImagePipeline: Sendable {
             try Task.checkCancellation()
 
             var cache = LoadCache(image: imageCache?.access(for: request))
-            if let poster = try cache.cachedPoster() { return poster }
+            if let container = try cache.cachedImage() { return container }
 
             cache.data = dataCache?.access(for: request.url)
             if case let .hit(container) = try await loadCachedImage(for: request, cache: cache) {
@@ -93,7 +93,7 @@ public final class ImagePipeline: Sendable {
             processorIdentifiers: request.processorIdentifiers,
         )
         return try await cachedImageCoalescer.run(key: identity) { [self] in
-            if let poster = try cache.cachedPoster() { return .hit(poster) }
+            if let container = try cache.cachedImage() { return .hit(container) }
 
             try Task.checkCancellation()
             let cachedData: Data?
@@ -109,7 +109,7 @@ public final class ImagePipeline: Sendable {
             let source = EncodedDataWorkIdentity()
             let decoded = try await decode(data, for: DecodeGeometry(request))
             let container = try await process(decoded, source: source, for: request)
-            try cache.storePoster(from: container)
+            try cache.storeImage(container)
             return .hit(container)
         }
     }
@@ -128,11 +128,11 @@ public final class ImagePipeline: Sendable {
             processorIdentifiers: request.processorIdentifiers,
         )
         return try await imageCoalescer.run(key: identity) { [self] in
-            if let poster = try cache.cachedPoster() { return poster }
+            if let container = try cache.cachedImage() { return container }
 
             let decoded = try await loadNetworkBase(using: networkRequest, for: request, dataCache: cache.data)
             let container = try await process(decoded.image, source: decoded.source, for: request)
-            try cache.storePoster(from: container)
+            try cache.storeImage(container)
             return container
         }
     }
@@ -225,18 +225,18 @@ private struct LoadCache: Sendable {
     let image: ImageCacheAccess?
     var data: ImageDataCacheAccess?
 
-    func cachedPoster() throws -> ImageContainer? {
+    func cachedImage() throws -> ImageContainer? {
         try Task.checkCancellation()
         guard let image else { return nil }
-        let poster = image.value()
+        let container = image.value()
         try Task.checkCancellation()
-        return poster.map { ImageContainer(image: $0, animation: .poster) }
+        return container
     }
 
-    func storePoster(from container: ImageContainer) throws {
+    func storeImage(_ container: ImageContainer) throws {
         try Task.checkCancellation()
-        if let image, case .poster = container.animation {
-            image.insert(container.image)
+        if let image {
+            image.insert(container)
             try Task.checkCancellation()
         }
     }

@@ -6,7 +6,7 @@
 
 ## Target 与所有权
 
-`Iris` 拥有 Pipeline 可直接消费的 `ImageCache` / `ImageDataCache` facade、package-only endpoint port/access identity，以及静态图片准入。`IrisCache` 单向依赖 `Iris`，拥有 `CacheKeyProviding`、`ImageStoring`、`ImageDataStoring`、`ImageCacheKey`、URL Key Provider 与 configured endpoint construction；默认 Memory/Disk Store、稳定物理 Key 和淘汰策略也归 `IrisCache`。
+`Iris` 拥有 Pipeline 可直接消费的 `ImageCache` / `ImageDataCache` facade、package-only endpoint port/access identity，以及最终图片结果的校验。`IrisCache` 单向依赖 `Iris`，拥有 `CacheKeyProviding`、`ImageStoring`、`ImageDataStoring`、`ImageCacheKey`、URL Key Provider 与 configured endpoint construction；默认 Memory/Disk Store、稳定物理 Key 和淘汰策略也归 `IrisCache`。
 
 `IrisPresentation` 与 `IrisAnimation` 都不依赖 `IrisCache`。组合者用 `IrisCache` 的构造 API 得到 facade，把它们注入 `ImagePipeline`；`IrisPresentation` 只接收配置完成的 Pipeline，`IrisAnimation` 再通过 Presentation Renderer 边界可选接管动画播放。
 
@@ -14,7 +14,7 @@
 
 `DefaultImageCaches` 位于 `IrisCache`，持有同步 `imageCache` 和可选的异步 `dataCache`，并提供 `diskUsage` 与 `removeAll()`。内存 LRU、磁盘索引、文件系统边界与恢复由 Iris 自己实现，不引入外部包依赖。Latte 仅作为设计参考。
 
-- 内存默认预算 64 MiB，按插入时记录的 bitmap 字节计算，命中更新 LRU；零预算不准入图片。无法确定 raster 成本的图片不准入。该预算不代表进程总内存，也不计对象开销。
+- 静图和动图共用 64 MiB 默认内存预算与同一套 LRU。按插入时的位图及动画 Source 估算成本计费，成本未知、超限或零预算时跳过准入。预算覆盖缓存记账成本。
 - 磁盘由调用方显式提供独占目录，默认软预算 256 MiB；占用超过 95% 时按 LRU 清理到 90%。按临时文件的实际分配成本检查准入，超大候选不会替换旧值；临时分配和失败后的残留占用可能超过预算。
 - TTL 从最近一次成功写入计时，TTI 从最近一次成功读写计时，二者均可选，默认关闭。配置跟随实例；启动、读取和写入时按需清理，不添加定时器或应用生命周期监听。
 - Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target、display scale 与有序 Processor identifiers。不兼容的账号、Client 或解码配置由不同缓存实例和目录隔离。
@@ -34,15 +34,15 @@
 
 | 边界 | Value | 调用模型 |
 |---|---|---|
-| `ImageStoring<Key>` | 最终静态 `PlatformImage` | 同步、快速、不抛错 |
+| `ImageStoring<Key>` | 最终 `ImageContainer` | 同步、快速、不抛错 |
 | `ImageDataStoring<Key>` | encoded `Data` | `async throws` |
 
 ```swift
 public protocol ImageStoring<Key>: Sendable {
     associatedtype Key: Hashable & Sendable
 
-    func value(for key: Key) -> PlatformImage?
-    func insert(_ image: PlatformImage, for key: Key)
+    func value(for key: Key) -> ImageContainer?
+    func insert(_ container: ImageContainer, for key: Key)
     func removeValue(for key: Key)
     func removeAll()
 }
@@ -57,7 +57,7 @@ public protocol ImageDataStoring<Key>: Sendable {
 }
 ```
 
-Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量与 I/O，但不认识 `ImageRequest`、pixel target 或 display scale；未来若引入细粒度缓存观测，也应位于 Store 边界。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 只能接收和返回确定的静态图片。
+Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安全、准入、淘汰、过期、容量与 I/O，但不认识 `ImageRequest`、pixel target 或 display scale；未来若引入细粒度缓存观测，也应位于 Store 边界。`nil` 只表示 miss；`insert` 正常返回不保证候选一定被准入或继续驻留。`ImageStoring` 存取完整结果，`container.image` 始终是可立即展示的静态图片。通过缓存共享的图片按只读使用。
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
@@ -98,7 +98,7 @@ flowchart LR
 
     subgraph ImageEndpoint["ImageCache endpoint"]
         ImageKey["Key Provider + Pixel Target + Display Scale"]
-        ImageStore["ImageStoring<br/>PlatformImage"]
+        ImageStore["ImageStoring<br/>ImageContainer"]
         ImageKey --> ImageStore
     end
 
@@ -174,13 +174,13 @@ Client 的 Request Identity 决定可加入哪一代活跃网络资源，尺寸�
 flowchart TD
     Start["image(for: ImageRequest)"] --> ImageAccess["Resolve Image Cache access if configured"]
     ImageAccess --> Fast{"Image Cache fast hit?"}
-    Fast -- "yes" --> Poster["Rebuild .poster container"] --> Return["Return"]
+    Fast -- "yes" --> Hit["Cached ImageContainer"] --> Return["Return"]
     Fast -- "no" --> HasData{"Data Cache configured?"}
 
     HasData -- "yes" --> DataAccess["Resolve Data Cache access once"]
     DataAccess --> CachedCoalescer["Cached Image Load Coalescer"]
     CachedCoalescer --> Recheck{"Image Cache recheck hit?"}
-    Recheck -- "yes" --> Poster
+    Recheck -- "yes" --> Hit
     Recheck -- "no" --> Read["await Data Store lookup"]
     Read --> DataResult{"Data result"}
     DataResult -- "Data" --> Snapshot["Create snapshot token"] --> Decode["Ordered decoder fallback"]
@@ -189,15 +189,13 @@ flowchart TD
 
     Prepare --> NetworkLoad["Network-capable Image Load Coalescer"]
     NetworkLoad --> Race{"Image Cache recheck hit?"}
-    Race -- "yes" --> Poster
+    Race -- "yes" --> Hit
     Race -- "no" --> Network["Register resource + decode geometry"] --> NetworkSnapshot["Data + snapshot token"] --> Decode
 
     Decode --> Origin{"Source origin"}
     Origin -- "Data Cache" --> Process["Process if requested"]
     Origin -- "Network" --> StoreData["await Data Cache insert<br/>if configured"] --> Process
-    Process --> Admission{"animation"}
-    Admission -- "poster" --> StoreImage["Image Cache insert"] --> Return
-    Admission -- "animated" --> Return
+    Process --> StoreImage["Image Cache insert if configured"] --> Return
 ```
 
 没有 Data Cache 时不创建 Cached Image Load；没有 Image Cache 时不执行空重查；两者都未配置时，Network-capable Identity 退化为 Network Request Identity + pixel target + display scale + Processor identifiers。不建立独立 Data Read Coalescer：不同输出变体的 Cache-only Load 可以各自读取 Data，需要 single-flight 的 Store 可在自己的 I/O 边界内实现。
@@ -226,21 +224,11 @@ Consumer 可以独立取消自己对外层 Load 的等待。最后一个 Consume
 
 ## 动画准入
 
-以下为无加工链的默认路径；非空加工链明确拒绝动画，不生成静态加工结果。
+一级 `ImageCache` 按请求直接存取最终 `ImageContainer`。动图结果随即时图片保留已解析的 Source，每个播放器仍各自创建 Session。二级 `ImageDataCache` 保存原始编码数据，一级未命中时可以用它重新解码。非空加工链沿用当前动画拒绝语义。
 
-```text
-.poster
-→ ImageDataCache: allowed
-→ ImageCache: insert PlatformImage
+`ImageCache` 在读写边界校验 `container.image`，系统平台能识别的动画表示会被拒绝写入，读取时视为 miss。Store conformer 负责保证自定义图片子类的即时展示图片也是静态的。
 
-.animated
-→ ImageDataCache: allowed
-→ ImageCache: always skip
-```
-
-Image Cache 命中只能重建 `.poster`。动态结果即使有可立即展示的 `container.image`，也不能把它单独写成静态终态；后续 Data Cache 命中必须重新 Decode，恢复 poster 与 animation source。
-
-静态准入在 endpoint 与 Store 两侧共同成立：`ImageCache` 忽略系统平台能够识别的动态图写入，并把这类动态读取视为 miss；`ImageStoring` conformer 仍必须保证不会保留或返回 Iris 无法通用探测的自定义动画子类或 opaque representation。
+默认内存 Store 直接保留容器。静图计位图成本，动图加上 Source 的 `estimatedRetainedByteCount`，内置 GIF Source 包含编码字节与帧元数据。无法估算、溢出或超出预算的候选跳过准入，Pipeline 照常交付结果。播放 Session 与已解码动画帧由各个播放消费者持有。
 
 ## 非目标
 

@@ -8,10 +8,11 @@
 
 import Foundation
 
-/// A configured static final-image cache which binds resource identity to storage.
+/// A configured final-image cache which binds resource identity to storage.
 ///
-/// Standard platform animation representations are not admitted. An animated
-/// value already present in the backing store is treated as a cache miss.
+/// Animated results retain their source in the container. The immediately
+/// displayable image must be static. A standard platform animation in that
+/// field is rejected on insert and treated as a miss on read.
 ///
 /// This facade and its backing logical keyspace form one final-result
 /// compatibility domain. Equal keys must identify interchangeable final images
@@ -27,15 +28,15 @@ public final class ImageCache: Sendable {
         self.endpoint = endpoint
     }
 
-    public func value(for request: ImageRequest) -> PlatformImage? {
+    public func value(for request: ImageRequest) -> ImageContainer? {
         access(for: request).value()
     }
 
-    /// Offers a static final image to the cache.
+    /// Offers a complete final image result to the cache.
     ///
-    /// Standard platform animation representations are silently rejected.
-    public func insert(_ image: PlatformImage, for request: ImageRequest) {
-        access(for: request).insert(image)
+    /// The backing store determines admission and how long the result remains resident.
+    public func insert(_ container: ImageContainer, for request: ImageRequest) {
+        access(for: request).insert(container)
     }
 
     public func removeValue(for request: ImageRequest) {

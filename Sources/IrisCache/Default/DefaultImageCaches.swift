@@ -53,8 +53,8 @@ public final class DefaultImageCaches: Sendable {
     /// and leaves memory caching available; cancellation still throws.
     ///
     /// `memoryByteLimit` must be nonnegative; zero disables memory admission.
-    /// It bounds recorded bitmap bytes, not total process memory. Images whose
-    /// raster cost cannot be determined are not admitted.
+    /// Static and animated results share this budget. Costs include the bitmap
+    /// and any retained animation source. Results with unknown costs are skipped.
     /// Omitting `disk` creates memory caching only.
     ///
     /// Initialization failures go to `onDiskInitializationFailure`, or the

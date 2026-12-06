@@ -86,12 +86,12 @@ image(for: ImageRequest)
 → cancellation check
 → resolve immutable Image Cache access if configured
 → Image Cache fast lookup
-  → hit: rebuild .poster ImageContainer
+  → hit: return cached ImageContainer
   → miss: resolve immutable Data Cache access once, when configured
     → Cached Image Load Coalescer
     → Image Cache recheck
     → Data Store lookup
-    → hit: decode this read → Process if requested
+    → hit: decode this read → Process if requested → Image Cache insert
     → miss: finish Cache-only Work
 → per-Consumer client.request(for: url)
 → Network-capable Image Load Coalescer
@@ -100,7 +100,7 @@ image(for: ImageRequest)
   → await shared bytes → ordered Decoder fallback
   → Data Cache insert, when configured
   → Process Coalescer, when processors are present
-  → poster: Image Cache insert / animated: skip Image Cache
+  → Image Cache insert, when configured
 → ImageContainer
 ```
 
@@ -114,7 +114,7 @@ Image Cache miss 后，`image(for:)` 将本次加载的两份可选缓存访问�
 
 Processor 失败时，已经写入的有效 encoded Data 保留，Image Cache 不准入，加载失败；取消不包装为 processing 错误。非空加工链明确拒绝动画输入与系统可识别的动画输出，空链保持原动画合同。详见[加工合同](Processing.md)。
 
-Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码为 `.animated` 时仍可以写入 encoded Data Cache，但整个结果跳过 Image Cache，不把 `container.image` 冒充为完整动画终态。Image Cache endpoint 同时拒绝系统能够识别的动态 Platform Image，Store conformer 则负责 opaque 自定义表示的 static-only 合同。
+Image Store 命中直接返回完整的 `ImageContainer`。Network 或 Data Store 解码所得的静图和动图都可以写入 Image Cache，实际准入由配置的 Store 决定。Image Cache endpoint 校验 `container.image` 的静态语义，Store conformer 负责系统无法识别的自定义表示。
 
 ## 合并语义
 
@@ -151,12 +151,12 @@ Image Store 命中只能重建 `.poster`。Network 或 Data Store 来源解码�
 
 ## 验证
 
-- Image Cache fast hit 不访问 Data Store、Client 或 Decoder，并重建 `.poster`；
+- Image Cache fast hit 直接交付完整结果，跳过 Data Store、Client 和 Decoder；
 - 相同 Cache-only Identity 共享 Data read → Decode，不同 pixel target 或 display scale 安全分流；
 - Data miss 后每个 Consumer 独立准备 Client Request，相同 Network-capable Identity 再合并回源链路；
 - 相同 Network Identity、不同 pixelTarget/displayScale 的 Network 共享、Decode 分流与取消隔离；
 - Data lookup/insert 的普通错误报告后降级：读取失败回源，写入失败仍交付已解码结果；取消不降级，Network decode 失败不回写；
-- `.poster` 写 Image Cache，`.animated` 只允许写 encoded Data Cache；
+- 静态与动态结果均可写 Image Cache，动图命中保留原有 Source；
 - URL-only Core convenience 保持原始像素并生成 `@1x` PlatformImage；
 - pixelTarget nil 时 Poster 与动画帧的显式 displayScale；
 - UI 环境 scale 改变时重新解析 Request，并以新的 pixel target 与 display scale 发起 Load；

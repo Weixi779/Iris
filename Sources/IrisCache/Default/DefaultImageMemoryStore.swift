@@ -18,7 +18,7 @@ import AppKit
 
 final class DefaultImageMemoryStore: ImageStoring {
     private struct Entry: Sendable {
-        let image: PlatformImage
+        let container: ImageContainer
         let byteCost: Int
     }
 
@@ -35,16 +35,16 @@ final class DefaultImageMemoryStore: ImageStoring {
         self.byteLimit = byteLimit
     }
 
-    func value(for key: ImageCacheKey<String>) -> PlatformImage? {
+    func value(for key: ImageCacheKey<String>) -> ImageContainer? {
         state.withLock { state in
             guard let entry = state.entries[key] else { return nil }
             state.recency.touch(key)
-            return entry.image
+            return entry.container
         }
     }
 
-    func insert(_ image: PlatformImage, for key: ImageCacheKey<String>) {
-        guard let byteCost = Self.bitmapCost(of: image), byteCost > 0,
+    func insert(_ container: ImageContainer, for key: ImageCacheKey<String>) {
+        guard let byteCost = Self.byteCost(of: container),
               byteCost <= byteLimit else { return }
         let retired = state.withLock { state in
             var retired: [Entry] = []
@@ -59,7 +59,7 @@ final class DefaultImageMemoryStore: ImageStoring {
                 state.usage -= victim.byteCost
                 retired.append(victim)
             }
-            state.entries[key] = Entry(image: image, byteCost: byteCost)
+            state.entries[key] = Entry(container: container, byteCost: byteCost)
             state.recency.touch(key)
             state.usage += byteCost
             return retired
@@ -85,6 +85,15 @@ final class DefaultImageMemoryStore: ImageStoring {
             return retired
         }
         withExtendedLifetime(retired) {}
+    }
+
+    private static func byteCost(of container: ImageContainer) -> Int? {
+        guard let bitmapCost = bitmapCost(of: container.image), bitmapCost > 0 else { return nil }
+        guard case let .animated(source) = container.animation else { return bitmapCost }
+        guard let sourceCost = source.estimatedRetainedByteCount else { return nil }
+
+        let (total, overflow) = bitmapCost.addingReportingOverflow(sourceCost)
+        return overflow ? nil : total
     }
 
     private static func bitmapCost(of image: PlatformImage) -> Int? {

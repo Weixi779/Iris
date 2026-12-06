@@ -47,6 +47,14 @@ struct IrisAnimationSource: ImageAnimationSource {
         repetition = GIFMetadata.repetition(in: data)
     }
 
+    var estimatedRetainedByteCount: Int? {
+        let (durationBytes, durationOverflow) = frameDurations.count.multipliedReportingOverflow(
+            by: MemoryLayout<Duration>.stride,
+        )
+        let (total, totalOverflow) = data.count.addingReportingOverflow(durationBytes)
+        return durationOverflow || totalOverflow ? nil : total
+    }
+
     func estimatedDecodedByteCount(at index: Int) -> Int? {
         guard frameDurations.indices.contains(index) else { return nil }
         return estimatedFrameByteCount

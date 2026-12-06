@@ -69,7 +69,7 @@ private final class ConfiguredImageCacheEndpoint<
         return ImageCacheAccess(
             identity: ImageCacheAccessIdentity(endpoint: scope, key: key),
             value: { [self] in store.value(for: key) },
-            insert: { [self] image in store.insert(image, for: key) },
+            insert: { [self] container in store.insert(container, for: key) },
             removeValue: { [self] in store.removeValue(for: key) },
         )
     }

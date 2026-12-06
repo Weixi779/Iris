@@ -64,6 +64,11 @@ public protocol ImageAnimationSource: Sendable {
     /// The repetition behavior after the first complete iteration.
     var repetition: ImageAnimationRepetition { get }
 
+    /// Estimated bytes retained with the source, including its encoded data
+    /// and frame durations. The container image and playback-session memory
+    /// are budgeted separately. Return `nil` if the cost is unknown.
+    var estimatedRetainedByteCount: Int? { get }
+
     /// Returns a positive decoded-memory estimate, or `nil` when it is unknown.
     ///
     /// Type erasure calls this exactly once for each valid frame index.
@@ -76,6 +81,8 @@ public protocol ImageAnimationSource: Sendable {
 public extension ImageAnimationSource {
     var frameCount: Int { frameDurations.count }
 
+    var estimatedRetainedByteCount: Int? { nil }
+
     func estimatedDecodedByteCount(at index: Int) -> Int? {
         nil
     }
@@ -85,6 +92,7 @@ public extension ImageAnimationSource {
 public struct AnyImageAnimationSource: ImageAnimationSource {
     public let frameDurations: [Duration]
     public let repetition: ImageAnimationRepetition
+    public let estimatedRetainedByteCount: Int?
 
     private let estimatedDecodedByteCounts: [Int?]
     private let identityToken = ImageAnimationSourceIdentityToken()
@@ -124,6 +132,15 @@ public struct AnyImageAnimationSource: ImageAnimationSource {
         self.frameDurations = frameDurations
         repetition = source.repetition
         self.estimatedDecodedByteCounts = estimatedDecodedByteCounts
+        if let estimate = source.estimatedRetainedByteCount, estimate >= 0 {
+            let (snapshotBytes, snapshotOverflow) = frameDurations.count.multipliedReportingOverflow(
+                by: MemoryLayout<Int?>.stride,
+            )
+            let (total, totalOverflow) = estimate.addingReportingOverflow(snapshotBytes)
+            estimatedRetainedByteCount = snapshotOverflow || totalOverflow ? nil : total
+        } else {
+            estimatedRetainedByteCount = nil
+        }
         makeSessionClosure = source.makeSession
     }
 

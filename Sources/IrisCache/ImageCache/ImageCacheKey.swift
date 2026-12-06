@@ -9,7 +9,7 @@
 import CoreGraphics
 import Iris
 
-/// The complete key of a final platform image within one compatibility domain.
+/// The complete key of a final image container within one compatibility domain.
 ///
 /// Callers customize only `resourceKey`. Iris always appends the validated
 /// pixel target, display scale and ordered processor identifiers so differently
