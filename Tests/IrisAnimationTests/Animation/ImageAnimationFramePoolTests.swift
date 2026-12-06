@@ -15,8 +15,8 @@ import Testing
 @Suite("Image animation frame pool", .timeLimit(.minutes(1)))
 @MainActor
 struct ImageAnimationFramePoolTests {
-    @Test("Another player can use a promoted prefetch after the initiating player leaves", arguments: [true, false])
-    func sharesPromotedPrefetch(retainsWholeAnimation: Bool) async throws {
+    @Test("Another player can use a promoted prefetch after the initiating player leaves")
+    func sharesPromotedPrefetch() async throws {
         let poster = try TestImageFactory.platformImage()
         let firstFrame = try TestImageFactory.platformImage(width: 2)
         let nextFrame = try TestImageFactory.platformImage(width: 3)
@@ -25,12 +25,8 @@ struct ImageAnimationFramePoolTests {
         let firstReader = ControlledPlayerFrameReader()
         let secondReader = ControlledPlayerFrameReader()
         let readers = FrameReaderSequence([firstReader, secondReader])
-        let pool = poolSignalingWaiter(3, byteLimit: retainsWholeAnimation ? 1024 : firstFrameBytes + nextFrameBytes)
-        let animation = try sharedAnimation(
-            estimatedFrameBytes: 16,
-            frameCount: retainsWholeAnimation ? 2 : 3,
-            makeReader: readers.next,
-        )
+        let pool = poolSignalingWaiter(3)
+        let animation = try sharedAnimation(estimatedFrameBytes: 16, makeReader: readers.next)
         let container = ImageContainer(image: poster, animation: animation)
         let first = try makePlayer(container, pool: pool.pool, prefetchByteLimit: 16)
         let second = try makePlayer(container, pool: pool.pool, prefetchByteLimit: 0)
@@ -59,11 +55,10 @@ struct ImageAnimationFramePoolTests {
         #expect(await firstReader.requestedIndices == [0, 1])
         #expect(await firstReader.cancelledIndices.isEmpty)
         #expect(await secondReader.requestedIndices.isEmpty)
-        let expectedBytes = retainsWholeAnimation ? firstFrameBytes + nextFrameBytes : nextFrameBytes
-        #expect(pool.pool.retainedByteCount == expectedBytes)
+        #expect(pool.pool.retainedByteCount == firstFrameBytes + nextFrameBytes)
 
         second.player.stop()
-        #expect(pool.pool.retainedByteCount == expectedBytes)
+        #expect(pool.pool.retainedByteCount == firstFrameBytes + nextFrameBytes)
         #expect(second.player.currentImage === nextFrame)
     }
 
@@ -136,7 +131,7 @@ struct ImageAnimationFramePoolTests {
         await #expect(throws: CancellationError.self) { _ = try await previous.value }
     }
 
-    @Test("The frame budget reserves active windows before additional frames")
+    @Test("The frame budget evicts the least recently used frame across active animations")
     func retainsFramesUnderOneBudget() async throws {
         let images = try (0..<2).map { _ in try TestImageFactory.platformImage(width: 2) }
         let cost = try #require(images[0].rasterByteCount)
@@ -234,11 +229,10 @@ struct ImageAnimationFramePoolTests {
 
         _ = try await pool.frame(at: 0, for: active, using: activeReader)
         #expect(await activeReader.requestedIndices == [0])
-        let returning = try #require(pool.join(idleAnimation, current: 1))
+        let returning = try #require(pool.join(idleAnimation))
         defer { pool.leave(returning) }
         _ = try await pool.frame(at: 1, for: returning, using: idleReader)
         #expect(await idleReader.requestedIndices == [0, 1])
-        pool.updateWindow(for: returning, current: 0, next: nil)
         _ = try await pool.frame(at: 0, for: returning, using: idleReader)
         #expect(await idleReader.requestedIndices == [0, 1, 0])
     }
@@ -257,17 +251,13 @@ struct ImageAnimationFramePoolTests {
         let activeAnimation = try sharedAnimation(estimatedFrameBytes: mib) { activeReader }
         let idleAnimation = try sharedAnimation(estimatedFrameBytes: mib) { idleReader }
         let recentAnimation = try sharedAnimation(estimatedFrameBytes: mib) { recentReader }
-        var newcomerAnimation = try ImageAnimation(
-            frameDurations: [.seconds(1), .seconds(1)],
-            repetition: .infinite,
-            estimatedDecodedByteCount: { $0 == 0 ? mib : 4 * mib },
-        ) { newcomerReader }
-        newcomerAnimation.sharesDecodedFrames = true
+        let newcomerAnimation = try sharedAnimation(estimatedFrameBytes: 4 * mib) { newcomerReader }
         let pool = ImageAnimationFramePool()
 
-        let active = try #require(pool.join(activeAnimation, next: 1))
+        let active = try #require(pool.join(activeAnimation))
         let idle = try #require(pool.join(idleAnimation))
         let recent = try #require(pool.join(recentAnimation))
+        let newcomer = try #require(pool.join(newcomerAnimation))
         _ = try await pool.frame(at: 0, for: active, using: activeReader)
         _ = try await pool.frame(at: 1, for: active, using: activeReader)
         _ = try await pool.frame(at: 0, for: idle, using: idleReader)
@@ -275,7 +265,6 @@ struct ImageAnimationFramePoolTests {
         _ = try await pool.frame(at: 0, for: recent, using: recentReader)
         pool.leave(idle)
         pool.leave(recent)
-        let newcomer = try #require(pool.join(newcomerAnimation, next: 1))
         _ = try await pool.frame(at: 0, for: newcomer, using: newcomerReader)
         #expect(pool.retainedByteCount == 6 * mib)
 
@@ -288,7 +277,6 @@ struct ImageAnimationFramePoolTests {
         #expect(await recentReader.requestedIndices == [0])
         let returningIdle = try #require(pool.join(idleAnimation))
         _ = try await pool.frame(at: 0, for: returningIdle, using: idleReader)
-        pool.updateWindow(for: returningIdle, current: 1, next: nil)
         _ = try await pool.frame(at: 1, for: returningIdle, using: idleReader)
         #expect(await idleReader.requestedIndices == [0, 1, 0, 1])
         #expect(pool.retainedByteCount <= 8 * mib)
@@ -343,134 +331,22 @@ struct ImageAnimationFramePoolTests {
         #expect(pool.retainedByteCount == 0)
     }
 
-    @Test("An oversized bitmap is delivered without retaining it")
-    func deliversBitmapOutsideTheBudget() async throws {
-        let image = try TestImageFactory.platformImage(width: 4)
-        let smallFrame = try TestImageFactory.platformImage(width: 1)
-        let cost = try #require(smallFrame.rasterByteCount)
-        try #require(image.rasterByteCount == 4 * cost)
-        let reader = ImmediateFrameReader(images: [image, image])
-        let underestimatedAnimation = try sharedAnimation(estimatedFrameBytes: 1) { reader }
-        let pool = ImageAnimationFramePool(byteLimit: 2 * cost)
-        let playback = try #require(pool.join(underestimatedAnimation))
-        defer { pool.leave(playback) }
-
-        let frame = try await pool.frame(at: 0, for: playback, using: reader)
-        #expect(frame === image)
-        #expect(pool.retainedByteCount == 0)
-
-        let smallReader = ImmediateFrameReader(images: [smallFrame, smallFrame])
-        let small = try sharedAnimation(estimatedFrameBytes: cost) { smallReader }
-        let smallPlayback = try #require(pool.join(small))
-        defer { pool.leave(smallPlayback) }
-        _ = try await pool.frame(at: 0, for: smallPlayback, using: smallReader)
-        _ = try await pool.frame(at: 1, for: smallPlayback, using: smallReader)
-        #expect(pool.retainedByteCount == 2 * cost)
-    }
-
-    @Test("Staggered players share the union of their two-frame windows")
-    func sharesOverlappingWindows() async throws {
-        let images = try (0 ..< 5).map { _ in try TestImageFactory.platformImage(width: 2) }
-        let cost = try #require(images[0].rasterByteCount)
-        let firstReader = ImmediateFrameReader(images: images)
-        let secondReader = ImmediateFrameReader(images: images)
-        let animation = try sharedAnimation(estimatedFrameBytes: cost, frameCount: images.count) { firstReader }
-        let pool = ImageAnimationFramePool(byteLimit: 3 * cost)
-        let first = try #require(pool.join(animation, current: 0, next: 1))
-        let second = try #require(pool.join(animation, current: 1, next: 2))
-        defer {
-            pool.leave(first)
-            pool.leave(second)
-        }
-
-        _ = try await pool.frame(at: 0, for: first, using: firstReader)
-        _ = try await pool.frame(at: 1, for: first, using: firstReader)
-        _ = try await pool.frame(at: 1, for: second, using: secondReader)
-        _ = try await pool.frame(at: 2, for: second, using: secondReader)
-        #expect(pool.retainedByteCount == 3 * cost)
-        #expect(await secondReader.requestedIndices == [2])
-
-        pool.updateWindow(for: first, current: 2, next: 3)
-        #expect(pool.retainedByteCount == 2 * cost)
-        _ = try await pool.frame(at: 3, for: first, using: firstReader)
-        _ = try await pool.frame(at: 1, for: second, using: secondReader)
-        #expect(await secondReader.requestedIndices == [2])
-        #expect(pool.retainedByteCount == 3 * cost)
-
-        _ = try await pool.frame(at: 0, for: first, using: firstReader)
-        _ = try await pool.frame(at: 0, for: first, using: firstReader)
-        #expect(await firstReader.requestedIndices == [0, 1, 3, 0, 0])
-        #expect(pool.retainedByteCount == 3 * cost)
-    }
-
-    @Test("The smallest animation keeps its whole cache after reserving both active windows")
-    func prefersSmallWholeAnimation() async throws {
+    @Test("An oversized animation or bitmap is delivered without retaining its frames")
+    func deliversFramesOutsideTheBudget() async throws {
         let image = try TestImageFactory.platformImage(width: 2)
         let cost = try #require(image.rasterByteCount)
-        let largeReader = ImmediateFrameReader(images: Array(repeating: image, count: 5))
-        let smallReader = ImmediateFrameReader(images: Array(repeating: image, count: 3))
-        let large = try sharedAnimation(estimatedFrameBytes: cost, frameCount: 5) { largeReader }
-        let small = try sharedAnimation(estimatedFrameBytes: cost, frameCount: 3) { smallReader }
-        let pool = ImageAnimationFramePool(byteLimit: 6 * cost)
-        let largePlayback = try #require(pool.join(large, next: 1))
-        defer { pool.leave(largePlayback) }
-        for index in 0 ..< 5 {
-            _ = try await pool.frame(at: index, for: largePlayback, using: largeReader)
-        }
-        #expect(pool.retainedByteCount == 5 * cost)
+        let reader = ImmediateFrameReader(images: [image, image])
+        let oversizedAnimation = try sharedAnimation(estimatedFrameBytes: cost) { reader }
+        let underestimatedAnimation = try sharedAnimation(estimatedFrameBytes: 1) { reader }
 
-        let smallPlayback = try #require(pool.join(small, next: 1))
-        defer { pool.leave(smallPlayback) }
-        #expect(pool.retainedByteCount == 2 * cost)
-        for index in [0, 1, 2, 0, 1, 2] {
-            _ = try await pool.frame(at: index, for: smallPlayback, using: smallReader)
+        for (animation, limit) in [(oversizedAnimation, cost), (underestimatedAnimation, cost - 1)] {
+            let pool = ImageAnimationFramePool(byteLimit: limit)
+            let playback = try #require(pool.join(animation))
+            let frame = try await pool.frame(at: 0, for: playback, using: reader)
+            #expect(frame === image)
+            #expect(pool.retainedByteCount == 0)
+            pool.leave(playback)
         }
-        #expect(await smallReader.requestedIndices == [0, 1, 2])
-        _ = try await pool.frame(at: 0, for: largePlayback, using: largeReader)
-        _ = try await pool.frame(at: 2, for: largePlayback, using: largeReader)
-        #expect(await largeReader.requestedIndices == [0, 1, 2, 3, 4, 2])
-        #expect(pool.retainedByteCount == 5 * cost)
-    }
-
-    @Test("Actual window costs protect a smaller whole animation under the 8 MiB budget", arguments: [false, true])
-    func actualWindowCostsProtectSmallWholeAnimation(rejoins: Bool) async throws {
-        let mib = 1024 * 1024
-        let smallFrame = try TestImageFactory.platformImage(width: 1024, height: 256)
-        let firstLargeFrame = try TestImageFactory.platformImage(width: 1024, height: 1024)
-        let nextLargeFrame = try TestImageFactory.platformImage(width: 1024, height: 512)
-        try #require(smallFrame.rasterByteCount == mib)
-        try #require(firstLargeFrame.rasterByteCount == 4 * mib)
-        try #require(nextLargeFrame.rasterByteCount == 2 * mib)
-        let largeReader = ImmediateFrameReader(images: [firstLargeFrame, nextLargeFrame, smallFrame, smallFrame])
-        let smallReader = ImmediateFrameReader(images: [smallFrame, smallFrame])
-        let large = try sharedAnimation(estimatedFrameBytes: mib, frameCount: 4) { largeReader }
-        let small = try sharedAnimation(estimatedFrameBytes: mib) { smallReader }
-        let pool = ImageAnimationFramePool()
-        var largePlayback = try #require(pool.join(large, next: 1))
-        let smallPlayback = try #require(pool.join(small))
-        defer {
-            pool.leave(largePlayback)
-            pool.leave(smallPlayback)
-        }
-
-        for index in 0 ..< 2 {
-            _ = try await pool.frame(at: index, for: largePlayback, using: largeReader)
-            _ = try await pool.frame(at: index, for: smallPlayback, using: smallReader)
-        }
-        #expect(pool.retainedByteCount == 8 * mib)
-
-        if rejoins {
-            pool.leave(largePlayback)
-            largePlayback = try #require(pool.join(large, next: 1))
-        }
-
-        // A frame outside the large window cannot consume the smaller animation's whole share.
-        _ = try await pool.frame(at: 2, for: largePlayback, using: largeReader)
-        _ = try await pool.frame(at: 2, for: largePlayback, using: largeReader)
-        _ = try await pool.frame(at: 1, for: smallPlayback, using: smallReader)
-        #expect(await largeReader.requestedIndices == [0, 1, 2, 2])
-        #expect(await smallReader.requestedIndices == [0, 1])
-        #expect(pool.retainedByteCount == 8 * mib)
     }
 
     @Test("A player with a shared pool prefetches only the next frame before its clock advances")

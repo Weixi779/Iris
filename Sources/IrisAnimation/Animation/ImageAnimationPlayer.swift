@@ -141,7 +141,7 @@ final class ImageAnimationPlayer {
         case .ready:
             prepareFrame0()
         case .paused:
-            pooledPlayback = framePool.join(animation, current: currentFrameIndex ?? 0)
+            pooledPlayback = framePool.join(animation)
             phase = .playing
             lastTickTime = nil
             updateRequiresTicks()
@@ -229,8 +229,6 @@ final class ImageAnimationPlayer {
             return
         }
 
-        framePool.updateWindow(for: pooledPlayback, current: currentFrameIndex ?? index, next: currentFrameIndex.map { _ in index })
-
         if let bufferedFrame, bufferedFrame.index == index {
             self.bufferedFrame = nil
             acceptDemandedFrame(bufferedFrame.frame, at: index)
@@ -313,16 +311,10 @@ final class ImageAnimationPlayer {
     private func schedulePrefetchIfPossible(at nextFrameIndex: Int?) {
         guard phase == .playing,
               isActive,
-              isPlayRequested,
-              let currentFrameIndex
+              isPlayRequested
         else {
             return
         }
-
-        let next = nextFrameIndex.flatMap { index in
-            canPrefetch(at: index) ? index : nil
-        }
-        framePool.updateWindow(for: pooledPlayback, current: currentFrameIndex, next: next)
 
         guard let nextFrameIndex else {
             invalidateSpeculativePrefetch()
@@ -330,14 +322,18 @@ final class ImageAnimationPlayer {
         }
 
         guard !hasDemandInFlight,
-              next != nil,
+              prefetchByteLimit > 0,
+              let currentFrameIndex,
               prefetchAttemptedAfterFrameIndex != currentFrameIndex
         else {
             return
         }
 
         guard bufferedFrame?.index != nextFrameIndex,
-              prefetchIndex != nextFrameIndex
+              prefetchIndex != nextFrameIndex,
+              let byteCount = animation.estimatedDecodedByteCount(at: nextFrameIndex),
+              let unsignedByteCount = UInt(exactly: byteCount),
+              unsignedByteCount <= prefetchByteLimit
         else {
             return
         }
@@ -364,15 +360,6 @@ final class ImageAnimationPlayer {
                 )
             }
         }
-    }
-
-    private func canPrefetch(at index: Int) -> Bool {
-        guard prefetchByteLimit > 0,
-              let byteCount = animation.estimatedDecodedByteCount(at: index),
-              let unsignedByteCount = UInt(exactly: byteCount)
-        else { return false }
-
-        return unsignedByteCount <= prefetchByteLimit
     }
 
     private func invalidateSpeculativePrefetch() {
