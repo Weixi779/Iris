@@ -20,6 +20,21 @@ final class NetworkImageLoader: ObservableObject {
     private var loadToken: PresentationLoadToken?
     private var retryAttempt: NetworkImageRetry?
 
+    init() {}
+
+    convenience init(resolution: PresentationRequestResolution, pipeline: ImagePipeline) {
+        self.init()
+        guard case let .resolved(request) = resolution,
+              let container = pipeline.cachedImageForPresentation(for: request)
+        else { return }
+
+        let identity = PresentationLoadIdentity(pipeline: pipeline, request: request)
+        let token = PresentationLoadToken()
+        requestedIdentity = identity
+        loadToken = token
+        present(container, identity: identity, token: token)
+    }
+
     func apply(
         _ resolution: PresentationRequestResolution,
         pipeline: ImagePipeline,
@@ -67,12 +82,7 @@ final class NetworkImageLoader: ObservableObject {
             try Task.checkCancellation()
             guard loadToken === token else { return }
 
-            state = .loaded
-            presentation = NetworkImagePresentation(
-                identity: ObjectIdentifier(token),
-                loadIdentity: identity,
-                container: container,
-            )
+            present(container, identity: identity, token: token)
         } catch {
             guard loadToken === token else { return }
 
@@ -87,6 +97,19 @@ final class NetworkImageLoader: ObservableObject {
                 )
             }
         }
+    }
+
+    private func present(
+        _ container: ImageContainer,
+        identity: PresentationLoadIdentity,
+        token: PresentationLoadToken,
+    ) {
+        state = .loaded
+        presentation = NetworkImagePresentation(
+            identity: ObjectIdentifier(token),
+            loadIdentity: identity,
+            container: container,
+        )
     }
 
     func retryIdentifier(for identity: NetworkImageTaskIdentity) -> ObjectIdentifier? {

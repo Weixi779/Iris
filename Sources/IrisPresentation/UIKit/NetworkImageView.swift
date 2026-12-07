@@ -30,6 +30,12 @@ public final class NetworkImageView: UIView {
 
     private var input = Input.none
     private var overlayView: UIView?
+    private weak var renderedImageView: UIImageView?
+
+    /// Applies content mode changes to a renderer whose content view is a UIImageView.
+    public override var contentMode: UIView.ContentMode {
+        didSet { renderedImageView?.contentMode = contentMode }
+    }
 
     /// Creates a host with Iris's static image renderer.
     public convenience init(pipeline: ImagePipeline) {
@@ -71,6 +77,7 @@ public final class NetworkImageView: UIView {
         self.failureView = failureView
         super.init(frame: .zero)
 
+        renderedImageView = contentView as? UIImageView
         installSubview(contentView)
         binding.onStateChange = { [weak self] in self?.updatePresentation() }
         updatePresentation()

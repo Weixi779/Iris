@@ -111,6 +111,11 @@ final class NetworkImageBinding {
         renderer.reset()
         guard loadToken === token else { return }
 
+        if let container = pipeline.cachedImageForPresentation(for: request) {
+            completeLoad(container, token: token)
+            return
+        }
+
         loadTask = Task { [weak self, pipeline] in
             do {
                 let container = try await pipeline.image(for: request)

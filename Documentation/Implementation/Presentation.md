@@ -244,7 +244,9 @@ Presentation 的 URL convenience 保存 `URL + optional point target` 意图，�
 
 ## 加载生命周期
 
-UIKit 与 SwiftUI 各自维护加载状态，但遵守相同合同：
+已解析请求在 `DefaultImageCaches` 的一级缓存中命中完整 `ImageContainer` 时，两端在进入异步加载前直接展示成功内容。UIKit 在绑定时读取，SwiftUI 在为当前请求身份创建 Loader 时读取。首绘未命中时，异步 Pipeline 会重新检查一级缓存，以便接收两次读取之间写入的结果。自定义 Store 只由异步加载路径读取。
+
+UIKit 与 SwiftUI 各自维护加载状态，并遵循相同的请求切换顺序。
 
 ```text
 new request

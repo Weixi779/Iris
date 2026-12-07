@@ -65,7 +65,7 @@ let package = Package(
         ),
         .testTarget(
             name: "IrisPresentationTests",
-            dependencies: ["Iris", "IrisPresentation", "IrisTestSupport"],
+            dependencies: ["Iris", "IrisCache", "IrisPresentation", "IrisTestSupport"],
         ),
         .testTarget(
             name: "IrisAnimationTests",

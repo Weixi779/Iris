@@ -9,6 +9,7 @@
 #if canImport(UIKit) && !os(watchOS)
 import Foundation
 import Iris
+import IrisCache
 @testable import IrisPresentation
 import IrisTestSupport
 import Testing
@@ -17,6 +18,61 @@ import UIKit
 @MainActor
 @Suite("UIKit network image view", .timeLimit(.minutes(1)))
 struct NetworkImageViewTests {
+    @Test("The host content mode applies to the rendered image, leaving the placeholder's mode alone")
+    func forwardsContentMode() throws {
+        let pipeline = ImagePipeline(networkClient: RoutingPresentationClient(gates: [:]))
+        let placeholder = UIImageView()
+        placeholder.contentMode = .center
+        let view = NetworkImageView(pipeline: pipeline, renderer: StaticImageViewRenderer(), placeholderView: placeholder)
+        let imageView = try #require(view.subviews.first as? UIImageView)
+
+        view.contentMode = .scaleAspectFill
+
+        #expect(imageView.contentMode == .scaleAspectFill)
+        #expect(placeholder.contentMode == .center)
+    }
+
+    @Test("A default L1 hit displays before binding returns")
+    func immediateMemoryHit() async throws {
+        let caches = try await DefaultImageCaches()
+        let client = RoutingPresentationClient(gates: [:])
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
+        let request = ImageRequest(url: TestURL.first)
+        let image = try TestImageFactory.platformImage()
+        caches.imageCache.insert(ImageContainer(image: image), for: request)
+        let renderer = RecordingImageViewRenderer()
+        let placeholder = UIView()
+        let view = NetworkImageView(pipeline: pipeline, renderer: renderer, placeholderView: placeholder)
+
+        view.setImage(request)
+
+        #expect(renderer.displayedImage === image)
+        #expect(placeholder.superview == nil)
+        #expect(await client.requestCount == 0)
+    }
+
+    @Test("An asynchronous load sees an L1 result inserted after the first lookup missed")
+    func memoryWriteAfterInitialMiss() async throws {
+        let caches = try await DefaultImageCaches()
+        let client = RoutingPresentationClient(gates: [:])
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
+        let request = ImageRequest(url: TestURL.first)
+        let image = try TestImageFactory.platformImage()
+        let renderer = RecordingImageViewRenderer()
+        let placeholder = UIView()
+        let view = NetworkImageView(pipeline: pipeline, renderer: renderer, placeholderView: placeholder)
+
+        view.setImage(request)
+        #expect(placeholder.superview === view)
+        #expect(renderer.displayedImage == nil)
+        caches.imageCache.insert(ImageContainer(image: image), for: request)
+
+        let rendered = await renderer.nextDisplay()
+        #expect(rendered.image === image)
+        #expect(placeholder.superview == nil)
+        #expect(await client.requestCount == 0)
+    }
+
     @Test("A resolved request renders through the public view entry")
     func resolvedRequestRenders() async throws {
         let expectedImage = try TestImageFactory.platformImage(width: 2, height: 1)

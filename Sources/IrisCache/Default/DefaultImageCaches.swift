@@ -81,9 +81,7 @@ public final class DefaultImageCaches: Sendable {
     ) async throws {
         try Task.checkCancellation()
         precondition(memoryByteLimit >= 0, "Memory byte limit must not be negative")
-        imageCache = ImageCache(
-            store: DefaultImageMemoryStore(byteLimit: memoryByteLimit),
-        )
+        imageCache = ImageCache(defaultMemoryByteLimit: memoryByteLimit)
 
         var diskStore: DefaultImageDataStore?
         if let disk {

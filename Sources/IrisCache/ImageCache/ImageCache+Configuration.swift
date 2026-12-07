@@ -44,6 +44,18 @@ public extension ImageCache {
     }
 }
 
+extension ImageCache {
+    convenience init(defaultMemoryByteLimit: Int) {
+        self.init(
+            endpoint: ConfiguredImageCacheEndpoint(
+                keyProvider: URLCacheKeyProvider(),
+                store: DefaultImageMemoryStore(byteLimit: defaultMemoryByteLimit),
+            ),
+            supportsImmediateRead: true,
+        )
+    }
+}
+
 private final class ConfiguredImageCacheEndpoint<
     ResourceKey: Hashable & Sendable,
     KeyProvider: CacheKeyProviding<URL, ResourceKey>,

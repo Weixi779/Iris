@@ -82,6 +82,14 @@ public final class ImagePipeline: Sendable {
         }
     }
 
+    /// Reads a final result from the built-in memory cache before the view starts its task.
+    @MainActor
+    package func cachedImageForPresentation(for request: ImageRequest) -> ImageContainer? {
+        guard !Task.isCancelled, let imageCache, imageCache.supportsImmediateRead else { return nil }
+        let container = imageCache.value(for: request)
+        return Task.isCancelled ? nil : container
+    }
+
     private func loadCachedImage(for request: ImageRequest, cache: LoadCache) async throws -> CacheLookup<ImageContainer> {
         guard let dataCache = cache.data else { return .miss }
 

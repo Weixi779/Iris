@@ -37,6 +37,7 @@ public struct StaticNetworkImageRenderer: NetworkImageRendering {
 
 @MainActor
 package struct NetworkImagePlatformView: View {
+    @Environment(\.networkImageIsResizable) private var isResizable
     package let image: PlatformImage
 
     package init(image: PlatformImage) {
@@ -44,10 +45,22 @@ package struct NetworkImagePlatformView: View {
     }
 
     package var body: some View {
+        if isResizable {
+            platformImage.resizable()
+        } else {
+            platformImage
+        }
+    }
+
+    private var platformImage: Image {
         #if canImport(UIKit)
         Image(uiImage: image)
         #elseif canImport(AppKit)
         Image(nsImage: image)
         #endif
     }
+}
+
+extension EnvironmentValues {
+    @Entry var networkImageIsResizable = false
 }

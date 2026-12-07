@@ -55,6 +55,13 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
     }
 }
 
+public extension NetworkImage where Renderer == AnimatedNetworkImageRenderer {
+    /// Lets the rendered image and animation frames resize to the proposed layout size.
+    func resizable() -> Self {
+        withResizableImage()
+    }
+}
+
 struct AnimatedNetworkImageContentIdentity: Hashable {
     let image: ObjectIdentifier
     private let animation: ObjectIdentifier?

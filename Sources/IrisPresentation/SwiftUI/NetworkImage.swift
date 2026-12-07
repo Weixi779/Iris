@@ -19,13 +19,13 @@ import SwiftUI
 @MainActor
 public struct NetworkImage<Renderer: NetworkImageRendering>: View {
     @Environment(\.displayScale) private var displayScale
-    @StateObject private var loader: NetworkImageLoader
 
     private let input: NetworkImageInput
     private let pipeline: ImagePipeline
     private let renderer: Renderer
     private let placeholder: @MainActor () -> AnyView
     private let failure: @MainActor (any Error, (@MainActor () -> Void)?) -> AnyView
+    private var resizesImage = false
 
     public init(
         _ url: URL?,
@@ -104,45 +104,71 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
         self.renderer = renderer
         self.placeholder = { AnyView(placeholder()) }
         self.failure = { error, retry in AnyView(failure(error, retry)) }
-        _loader = StateObject(wrappedValue: NetworkImageLoader())
     }
 
     public var body: some View {
         let resolution = input.resolve(displayScale: displayScale)
         let identity = resolution.swiftUITaskIdentity(pipeline: pipeline)
-        let execution = NetworkImageExecutionIdentity(
-            request: identity,
-            retry: loader.retryIdentifier(for: identity),
-        )
-
-        Group {
-            if let presentation = loader.presentation,
-               identity.authorizes(presentation.loadIdentity)
-            {
-                renderer
-                    .content(for: presentation.container)
-                    .id(presentation.identity)
-            } else if let result = loader.failure, result.identity == identity {
-                failure(result.error, retryAction(for: result.retry))
-            } else {
-                placeholder()
-            }
-        }
-        .task(id: execution) {
-            await loader.apply(resolution, pipeline: pipeline)
-        }
-        .onDisappear {
-            loader.cancelLoading()
-        }
+        RequestContent(image: self, resolution: resolution, identity: identity)
+            .id(identity)
     }
 
-    private func retryAction(for retry: NetworkImageRetry?) -> (@MainActor () -> Void)? {
-        guard let retry else { return nil }
-        return { [weak loader] in loader?.requestRetry(retry) }
+    package func withResizableImage() -> Self {
+        var view = self
+        view.resizesImage = true
+        return view
+    }
+
+    @MainActor
+    private struct RequestContent: View {
+        @StateObject private var loader: NetworkImageLoader
+        let image: NetworkImage
+        let resolution: PresentationRequestResolution
+        let identity: NetworkImageTaskIdentity
+
+        init(image: NetworkImage, resolution: PresentationRequestResolution, identity: NetworkImageTaskIdentity) {
+            self.image = image
+            self.resolution = resolution
+            self.identity = identity
+            _loader = StateObject(wrappedValue: NetworkImageLoader(resolution: resolution, pipeline: image.pipeline))
+        }
+
+        var body: some View {
+            Group {
+                if let presentation = loader.presentation,
+                   identity.authorizes(presentation.loadIdentity)
+                {
+                    image.renderer
+                        .content(for: presentation.container)
+                        .environment(\.networkImageIsResizable, image.resizesImage)
+                        .id(presentation.identity)
+                } else if let result = loader.failure, result.identity == identity {
+                    image.failure(result.error, retryAction(for: result.retry))
+                } else {
+                    image.placeholder()
+                }
+            }
+            .task(id: loader.retryIdentifier(for: identity)) {
+                await loader.apply(resolution, pipeline: image.pipeline)
+            }
+            .onDisappear {
+                loader.cancelLoading()
+            }
+        }
+
+        private func retryAction(for retry: NetworkImageRetry?) -> (@MainActor () -> Void)? {
+            guard let retry else { return nil }
+            return { [weak loader] in loader?.requestRetry(retry) }
+        }
     }
 }
 
 public extension NetworkImage where Renderer == StaticNetworkImageRenderer {
+    /// Lets the rendered image resize to the proposed layout size.
+    func resizable() -> Self {
+        withResizableImage()
+    }
+
     init(
         _ url: URL?,
         target: CGSize? = nil,
@@ -166,6 +192,7 @@ public extension NetworkImage where Renderer == StaticNetworkImageRenderer {
             renderer: StaticNetworkImageRenderer(),
         )
     }
+
 }
 
 enum NetworkImageInput {
@@ -219,11 +246,6 @@ enum NetworkImageTaskIdentity: Hashable {
         guard case let .resolved(identity) = self else { return false }
         return identity == loadIdentity
     }
-}
-
-private struct NetworkImageExecutionIdentity: Hashable {
-    let request: NetworkImageTaskIdentity
-    let retry: ObjectIdentifier?
 }
 
 enum NetworkImageResolutionFailure: Hashable {

@@ -9,6 +9,7 @@
 import CoreGraphics
 import Foundation
 import Iris
+import IrisCache
 @testable import IrisPresentation
 import IrisTestSupport
 import SwiftUI
@@ -26,10 +27,45 @@ struct NetworkImageLoaderTests {
         )
         let request = try presentationRequest()
 
-        let urlView = NetworkImage(request.url, pipeline: pipeline)
+        let urlView = NetworkImage(request.url, pipeline: pipeline).resizable()
         let requestView = NetworkImage(request: request, pipeline: pipeline)
         _ = urlView
         _ = requestView
+    }
+
+    @Test("The rendered image adopts the proposed size only when resizable", arguments: [false, true])
+    func imageResizing(isResizable: Bool) throws {
+        let image = try TestImageFactory.platformImage(width: 40, height: 20)
+        let content = NetworkImagePlatformView(image: image)
+            .environment(\.networkImageIsResizable, isResizable)
+        let renderer = ImageRenderer(content: content)
+        renderer.proposedSize = ProposedViewSize(width: 80, height: 80)
+
+        let result = try #require(renderer.cgImage)
+        #expect(result.width == (isResizable ? 80 : 40))
+        #expect(result.height == (isResizable ? 80 : 20))
+    }
+
+    @Test("A default L1 hit is available before applying the SwiftUI request")
+    func initialMemoryHit() async throws {
+        let caches = try await DefaultImageCaches()
+        let client = FailingOncePresentationClient()
+        let pipeline = ImagePipeline(networkClient: client, imageCache: caches.imageCache)
+        let request = try presentationRequest()
+        let image = try TestImageFactory.platformImage()
+        caches.imageCache.insert(ImageContainer(image: image), for: request)
+
+        let loader = NetworkImageLoader(resolution: .resolved(request), pipeline: pipeline)
+        #expect(loader.presentation?.container.image === image)
+
+        let differentScale = try ImageRequest(url: request.url, displayScale: 3)
+        let miss = NetworkImageLoader(resolution: .resolved(differentScale), pipeline: pipeline)
+        #expect(miss.presentation == nil)
+
+        caches.imageCache.removeValue(for: request)
+        await loader.apply(.resolved(request), pipeline: pipeline)
+        #expect(loader.presentation?.container.image === image)
+        #expect(await client.responseCount == 0)
     }
 
     @Test("Both request forms accept a caller's placeholder and failure views")

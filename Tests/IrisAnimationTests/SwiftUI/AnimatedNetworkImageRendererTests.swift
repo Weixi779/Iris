@@ -31,7 +31,7 @@ struct AnimatedNetworkImageRendererTests {
             request: request,
             pipeline: pipeline,
             renderer: AnimatedNetworkImageRenderer(framePool: framePool),
-        )
+        ).resizable()
 
         _ = view
     }

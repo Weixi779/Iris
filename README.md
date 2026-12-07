@@ -149,6 +149,8 @@ struct AnimatedRemoteCover: View {
                 Text("封面不可用")
             }
         }
+        .resizable()
+        .scaledToFill()
         .frame(width: size.width, height: size.height)
         .background(Color.secondary.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -158,6 +160,7 @@ struct AnimatedRemoteCover: View {
 
 调用方提供占位和失败内容，`NetworkImage` 提供同一请求的重试动作。URL 为空、等待有效的展示环境或加载中时显示占位。
 请求解析失败时，失败内容收到错误，重试动作为 `nil`。加载成功后，Renderer 收到完整的 `ImageContainer`。
+两个内置 SwiftUI Renderer 都支持 `NetworkImage.resizable()`。`target` 仍表示解码尺寸上限，缩放和裁切由视图布局决定。
 
 ## UIKit
 
@@ -175,7 +178,6 @@ import UIKit
 let coverPipeline = ImagePipeline(networkClient: URLSessionClient())
 
 let renderer = AnimatedImageViewRenderer()
-renderer.imageView.contentMode = .scaleAspectFill
 
 let placeholder = UIImageView(image: UIImage(systemName: "photo"))
 placeholder.contentMode = .center
@@ -195,12 +197,14 @@ let cover = NetworkImageView(
     label.textAlignment = .center
     return label
 }
+cover.contentMode = .scaleAspectFill
 cover.clipsToBounds = true
 ```
 
 在 `willDisplay` 用当前 item 的 URL 调 `cover.setImage(with:target:)`，`target` 为 80 × 80 pt。
 可见 cell 换 URL 时重新绑定。`didEndDisplaying` 和 `prepareForReuse` 都调用 `cover.reset()`，
 同时结束旧的加载、重试动作和动画播放。失败视图的 `retry` 只对该次失败有效，尺寸解析错误时为 `nil`。
+配置了 `DefaultImageCaches` 时，两个平台都能在首次展示同一已解析请求时直接使用命中的一级缓存结果。
 
 ## Cache
 

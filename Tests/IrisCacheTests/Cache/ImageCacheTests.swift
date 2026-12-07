@@ -28,6 +28,7 @@ struct ImageCacheTests {
         let request = try request()
         let image = try TestImageFactory.platformImage()
 
+        #expect(!cache.supportsImmediateRead)
         #expect(cache.value(for: request) == nil)
 
         cache.insert(ImageContainer(image: image), for: request)

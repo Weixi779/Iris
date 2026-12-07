@@ -23,9 +23,11 @@ import Foundation
 /// Import `IrisCache` to construct the default key-provider/store-backed facade.
 public final class ImageCache: Sendable {
     private let endpoint: any ImageCacheEndpoint
+    package let supportsImmediateRead: Bool
 
-    package init(endpoint: any ImageCacheEndpoint) {
+    package init(endpoint: any ImageCacheEndpoint, supportsImmediateRead: Bool = false) {
         self.endpoint = endpoint
+        self.supportsImmediateRead = supportsImmediateRead
     }
 
     public func value(for request: ImageRequest) -> ImageContainer? {
