@@ -20,14 +20,18 @@ struct WebPAnimationDecoder: ImageIOAnimationDecoding {
         return try input.decodedAnimation(
             descriptor: descriptor,
             frameDurations: durations,
-            repetition: repetition(in: input.source),
+            repetition: Self.repetition(in: input.source),
         )
     }
 
-    private func repetition(in source: CGImageSource) -> ImageAnimationRepetition {
+    private static func repetition(in source: CGImageSource) -> ImageAnimationRepetition {
         let properties = CGImageSourceCopyProperties(source, nil) as? [CFString: Any]
         let metadata = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
-        guard let totalPlays = metadata?[kCGImagePropertyWebPLoopCount] as? UInt16 else {
+        return repetition(loopCount: metadata?[kCGImagePropertyWebPLoopCount] as? NSNumber)
+    }
+
+    static func repetition(loopCount: NSNumber?) -> ImageAnimationRepetition {
+        guard let loopCount, let totalPlays = UInt16(exactly: loopCount.doubleValue) else {
             return .finite(additionalRepeatCount: 0)
         }
         return totalPlays == 0 ? .infinite : .finite(additionalRepeatCount: UInt(totalPlays - 1))

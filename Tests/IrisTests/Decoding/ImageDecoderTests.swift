@@ -409,6 +409,12 @@ struct ImageIOAnimationDecodingTests {
         #expect(animation.repetition == expected)
     }
 
+    @Test("Missing or invalid WebP loop metadata plays once", arguments: [nil, -1, 1.5, 65_536] as [Double?])
+    func webPInvalidRepetition(loopCount: Double?) {
+        let metadataValue = loopCount.map { NSNumber(value: $0) }
+        #expect(WebPAnimationDecoder.repetition(loopCount: metadataValue) == .finite(additionalRepeatCount: 0))
+    }
+
     @Test("WebP admits the full canvas when the first frame is a smaller patch")
     func webPCanvasWithPartialFrames() async throws {
         // Two 4×4 patches on an 8×4 canvas.
