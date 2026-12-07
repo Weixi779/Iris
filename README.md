@@ -66,7 +66,7 @@ dependencies: [
 
 ## Core
 
-下文示例对应安装步骤中的 `0.1.0-beta.2`。使用开发分支时，Pipeline 的创建方式已更新为 `ImagePipeline(networkClient: URLSessionClient())`。
+本节示例对应安装步骤中的 `0.1.0-beta.2`。使用开发分支时，通过 `ImagePipeline(networkClient: URLSessionClient())` 创建 Pipeline。
 
 ```swift
 import Foundation
@@ -85,7 +85,7 @@ func loadImage(at url: URL) async throws -> ImageContainer {
 
 ## SwiftUI
 
-静态默认展示：
+### 静态默认展示（`0.1.0-beta.2`）
 
 ```swift
 import Foundation
@@ -115,10 +115,18 @@ struct RemoteCover: View {
 `target` 使用 point 表达展示意图；`IrisPresentation` 会结合当前环境的
 display scale，将它解析为最大输出像素边界。
 
-固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP：
+### 80 pt 封面（开发分支）
+
+固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP。
 
 ```swift
+import Foundation
+import Iris
 import IrisAnimation
+import IrisPresentation
+import SwiftUI
+
+private let coverPipeline = ImagePipeline(networkClient: URLSessionClient())
 
 struct AnimatedRemoteCover: View {
     let imageURL: URL?
@@ -128,7 +136,7 @@ struct AnimatedRemoteCover: View {
         NetworkImage(
             imageURL,
             target: size,
-            pipeline: imagePipeline,
+            pipeline: coverPipeline,
             renderer: AnimatedNetworkImageRenderer()
         ) {
             Image(systemName: "photo")
@@ -153,10 +161,19 @@ struct AnimatedRemoteCover: View {
 
 ## UIKit
 
-每个 cell 装配自己的 `NetworkImageView`，用 Auto Layout 固定为 80 × 80 pt。
+### 80 pt 封面（开发分支）
+
+列表复用同一个 Pipeline。每个 cell 装配自己的 `NetworkImageView`，用 Auto Layout 固定为 80 × 80 pt。
 静图、GIF 和动态 WebP 使用同一个 Renderer。
 
 ```swift
+import Iris
+import IrisAnimation
+import IrisPresentation
+import UIKit
+
+let coverPipeline = ImagePipeline(networkClient: URLSessionClient())
+
 let renderer = AnimatedImageViewRenderer()
 renderer.imageView.contentMode = .scaleAspectFill
 
@@ -164,7 +181,7 @@ let placeholder = UIImageView(image: UIImage(systemName: "photo"))
 placeholder.contentMode = .center
 
 let cover = NetworkImageView(
-    pipeline: imagePipeline,
+    pipeline: coverPipeline,
     renderer: renderer,
     placeholderView: placeholder
 ) { _, retry in
