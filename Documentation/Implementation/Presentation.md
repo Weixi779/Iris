@@ -126,6 +126,12 @@ public final class NetworkImageView: UIView {
 
     public convenience init(
         pipeline: ImagePipeline,
+        placeholderView: UIView?,
+        failureView: (@MainActor (any Error, (@MainActor () -> Void)?) -> UIView)? = nil
+    )
+
+    public convenience init(
+        pipeline: ImagePipeline,
         renderer: some ImageViewRendering
     )
 
@@ -190,10 +196,25 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
 public extension NetworkImage where Renderer == StaticNetworkImageRenderer {
     init(_ url: URL?, target: CGSize? = nil, pipeline: ImagePipeline)
     init(request: ImageRequest?, pipeline: ImagePipeline)
+
+    init<Placeholder: View, Failure: View>(
+        _ url: URL?,
+        target: CGSize? = nil,
+        pipeline: ImagePipeline,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure
+    )
+
+    init<Placeholder: View, Failure: View>(
+        request: ImageRequest?,
+        pipeline: ImagePipeline,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure
+    )
 }
 ```
 
-SwiftUI 的自定义入口接收两个 `@ViewBuilder`，其中任一个可以返回 `EmptyView`。UIKit 的 `placeholderView` 可传 `nil`，`failureView` 可省略。两端的简化入口默认提供空的占位和失败内容。
+两端省略 `renderer` 时使用内置静态 Renderer，仍可传入自定义占位和失败内容。SwiftUI 的两个 `@ViewBuilder` 均可返回 `EmptyView`。UIKit 的 `placeholderView` 可传 `nil`，`failureView` 可省略。
 
 导入 `IrisAnimation` 后，内置动画能力通过可直接构造的 Renderer 接入，不要求调用方实现 Player：
 

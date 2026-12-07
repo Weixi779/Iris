@@ -45,6 +45,20 @@ public final class NetworkImageView: UIView {
         )
     }
 
+    /// Presents the caller's placeholder and failure views with Iris's static image renderer.
+    public convenience init(
+        pipeline: ImagePipeline,
+        placeholderView: UIView?,
+        failureView: (@MainActor (any Error, (@MainActor () -> Void)?) -> UIView)? = nil,
+    ) {
+        self.init(
+            pipeline: pipeline,
+            renderer: StaticImageViewRenderer(),
+            placeholderView: placeholderView,
+            failureView: failureView,
+        )
+    }
+
     /// Creates a host with a caller-selected renderer.
     ///
     /// A renderer's `contentView` can be installed in only one host at a time.

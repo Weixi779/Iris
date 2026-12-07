@@ -73,6 +73,24 @@ struct NetworkImageViewTests {
         #expect(await client.requestCount == 0)
     }
 
+    @Test("The default renderer accepts placeholder and failure views")
+    func defaultRendererPresentationViews() {
+        let client = RoutingPresentationClient(gates: [:])
+        let placeholder = UIView()
+        let failureView = UIView()
+        let view = NetworkImageView(
+            pipeline: presentationPipeline(client: client, containers: [:]),
+            placeholderView: placeholder,
+        ) { _, _ in failureView }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.addSubview(view)
+
+        #expect(placeholder.superview === view)
+        view.setImage(with: TestURL.first, target: .zero)
+        #expect(placeholder.superview == nil)
+        #expect(failureView.superview === view)
+    }
+
     @Test("A resolved request renders through the public view entry")
     func resolvedRequestRenders() async throws {
         let expectedImage = try TestImageFactory.platformImage(width: 2, height: 1)

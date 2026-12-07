@@ -68,13 +68,13 @@ struct NetworkImageLoaderTests {
         #expect(await client.responseCount == 0)
     }
 
-    @Test("Both request forms accept a caller's placeholder and failure views")
+    @Test("Both request forms accept placeholder and failure views with the default renderer")
     func presentationBuilders() throws {
         let image = try TestImageFactory.platformImage()
         let pipeline = pipeline(client: ImmediatePresentationClient(), image: image)
         let request = try presentationRequest()
 
-        _ = NetworkImage(request.url, pipeline: pipeline, renderer: StaticNetworkImageRenderer()) {
+        _ = NetworkImage(request.url, pipeline: pipeline) {
             Image(systemName: "photo")
         } failure: { _, retry in
             if let retry {
@@ -83,7 +83,7 @@ struct NetworkImageLoaderTests {
                 Text("Cover unavailable")
             }
         }
-        _ = NetworkImage(request: request, pipeline: pipeline, renderer: StaticNetworkImageRenderer()) {
+        _ = NetworkImage(request: request, pipeline: pipeline) {
             Color.clear
         } failure: { _, _ in
             Text("Cover unavailable")

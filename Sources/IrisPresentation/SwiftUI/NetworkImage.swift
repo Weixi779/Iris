@@ -193,6 +193,39 @@ public extension NetworkImage where Renderer == StaticNetworkImageRenderer {
         )
     }
 
+    /// Presents caller-supplied loading and failure content with Iris's static image renderer.
+    init<Placeholder: View, Failure: View>(
+        _ url: URL?,
+        target: CGSize? = nil,
+        pipeline: ImagePipeline,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure,
+    ) {
+        self.init(
+            url,
+            target: target,
+            pipeline: pipeline,
+            renderer: StaticNetworkImageRenderer(),
+            placeholder: placeholder,
+            failure: failure,
+        )
+    }
+
+    /// Presents caller-supplied loading and failure content for an explicitly resolved request.
+    init<Placeholder: View, Failure: View>(
+        request: ImageRequest?,
+        pipeline: ImagePipeline,
+        @ViewBuilder placeholder: @escaping @MainActor () -> Placeholder,
+        @ViewBuilder failure: @escaping @MainActor (any Error, (@MainActor () -> Void)?) -> Failure,
+    ) {
+        self.init(
+            request: request,
+            pipeline: pipeline,
+            renderer: StaticNetworkImageRenderer(),
+            placeholder: placeholder,
+            failure: failure,
+        )
+    }
 }
 
 enum NetworkImageInput {
