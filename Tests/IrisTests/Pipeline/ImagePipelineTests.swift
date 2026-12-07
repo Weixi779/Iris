@@ -567,6 +567,7 @@ struct ImagePipelineTests {
             ),
         )
         let pipeline = ImagePipeline(networkClient: client)
+        let imageCoalescer = try #require(Mirror(reflecting: pipeline).descendant("imageCoalescer") as? any Actor)
         let request = try ImageRequest(
             url: PipelineTestURL.value,
             displayScale: 1,
@@ -578,10 +579,13 @@ struct ImagePipelineTests {
             client.releaseResponse.signal()
         }
         try await client.responseStarted.wait()
+        try #require(!networkIdentityCompared.wasSignalled)
         let remaining = Task { try await pipeline.image(for: request) }
         defer { remaining.cancel() }
 
         try await networkIdentityCompared.wait()
+        // The key comparison and waiter registration run on this actor without suspending.
+        await waitForActorTurn(on: imageCoalescer)
         cancelled.cancel()
         await #expect(throws: CancellationError.self) {
             _ = try await cancelled.value
@@ -591,6 +595,7 @@ struct ImagePipelineTests {
         _ = try await remaining.value
         #expect(await client.responseCount == 1)
         #expect(await client.cancellationCount == 0)
+        #expect(!client.cancellationRequested.wasSignalled)
     }
 
     @Test("Cancelling one equal-load Consumer during Decode preserves shared work")
@@ -801,6 +806,10 @@ struct ImagePipelineTests {
 
         #expect(await decodeProbe.cancellationCount == 1)
     }
+}
+
+private func waitForActorTurn(on actor: isolated any Actor) {
+    actor.preconditionIsolated()
 }
 
 private actor ImmediatePipelineClient: NetworkClient {
