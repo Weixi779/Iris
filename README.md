@@ -4,9 +4,7 @@ Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async
 结构化并发与 Sendable 构建 cache-first 图片 Pipeline，并将缓存、通用展示和
 动画播放拆成可独立选择的 Swift Package 产品。
 
-> Iris 目前处于 `0.1.0-beta.2` 阶段。beta 用于外部接入与公开边界验证，后续 beta
-> 仍可能包含 source-breaking 调整。
-> 开发分支的迁移说明与验证进度见 [v0.1.0-beta.3 发布说明](Documentation/Release/v0.1.0-beta.3.md)。
+> `0.1.0-beta.3` 用于外部接入与公开边界验证。版本变化、接入迁移和验收范围见 [v0.1.0-beta.3 发布说明](Documentation/Release/v0.1.0-beta.3.md)。
 
 ## 产品
 
@@ -22,7 +20,7 @@ Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async
 
 ## 要求
 
-以下为开发分支要求。beta.2 的工具链和最低系统见 [版本迁移说明](Documentation/Release/v0.1.0-beta.3.md#从-beta2-迁移)。
+以下为 `0.1.0-beta.3` 的要求。beta.2 的工具链和最低系统见 [版本迁移说明](Documentation/Release/v0.1.0-beta.3.md#从-beta2-迁移)。
 
 - Swift 6.4+（Xcode 27+）
 - iOS 18+
@@ -41,14 +39,14 @@ SwiftUI 展示支持上述全部平台；UIKit 展示支持 iOS、tvOS 和 visio
 dependencies: [
     .package(
         url: "https://github.com/Weixi779/Iris.git",
-        exact: "0.1.0-beta.2"
+        exact: "0.1.0-beta.3"
     ),
 ]
 ```
 
 在 Xcode 中使用 **File → Add Package Dependencies…**，输入
 `https://github.com/Weixi779/Iris.git`，将 Dependency Rule 设为 **Exact Version**，
-填写 `0.1.0-beta.2`。Swift Package Manager 支持预发布版本及带 `v` 前缀的 Git tag，
+填写 `0.1.0-beta.3`。Swift Package Manager 支持预发布版本及带 `v` 前缀的 Git tag，
 无需填写 commit，也无需改用 branch。
 
 然后按需选择产品：
@@ -69,13 +67,11 @@ dependencies: [
 
 ## Core
 
-本节示例对应安装步骤中的 `0.1.0-beta.2`。使用开发分支时，通过 `ImagePipeline(networkClient: URLSessionClient())` 创建 Pipeline。
-
 ```swift
 import Foundation
 import Iris
 
-let pipeline = ImagePipeline(networkProvider: IrisNetworkProvider())
+let pipeline = ImagePipeline(networkClient: URLSessionClient())
 
 func loadImage(at url: URL) async throws -> ImageContainer {
     try await pipeline.image(for: ImageRequest(url: url))
@@ -88,7 +84,7 @@ func loadImage(at url: URL) async throws -> ImageContainer {
 
 ## SwiftUI
 
-### 静态默认展示（`0.1.0-beta.2`）
+### 静态默认展示
 
 ```swift
 import Foundation
@@ -97,7 +93,7 @@ import IrisPresentation
 import SwiftUI
 
 private let imagePipeline = ImagePipeline(
-    networkProvider: IrisNetworkProvider()
+    networkClient: URLSessionClient()
 )
 
 struct RemoteCover: View {
@@ -118,7 +114,7 @@ struct RemoteCover: View {
 `target` 使用 point 表达展示意图；`IrisPresentation` 会结合当前环境的
 display scale，将它解析为最大输出像素边界。
 
-### 80 pt 封面（开发分支）
+### 80 pt 封面
 
 固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP。将应用在 [Cache](#cache) 一节装配的 Pipeline 传给封面。
 
@@ -166,7 +162,7 @@ struct AnimatedRemoteCover: View {
 
 ## UIKit
 
-### 80 pt 封面（开发分支）
+### 80 pt 封面
 
 列表复用同一个 Pipeline。每个 cell 装配自己的 `NetworkImageView`，用 Auto Layout 固定为 80 × 80 pt。
 静图、GIF 和动态 WebP 使用同一个 Renderer。
@@ -211,23 +207,23 @@ func makeCover(pipeline: ImagePipeline) -> NetworkImageView {
 
 ## Cache
 
-`0.1.0-beta.2` 提供 `DefaultImageCaches`，内置 Iris 自有的 LRU 内存与文件缓存。
-缓存由应用创建并注入，没有共享单例。
+`DefaultImageCaches` 提供 Iris 自有的 LRU 内存与文件缓存。应用在 `MainActor` 上为每个 Pipeline 创建并注入自己的缓存和预算。
 
 ```swift
 import Foundation
 import Iris
 import IrisCache
 
+let budget = ImageMemoryBudget(configuration: try ImageMemoryConfiguration())
 let caches = try await DefaultImageCaches(
-    memoryByteLimit: 64 * 1024 * 1024,
+    memory: budget,
     disk: .init(
         directory: URL.cachesDirectory.appendingPathComponent("AppImages"),
         byteLimit: 256 * 1024 * 1024
     )
 )
 let pipeline = ImagePipeline(
-    networkProvider: IrisNetworkProvider(),
+    networkClient: URLSessionClient(),
     imageCache: caches.imageCache,
     dataCache: caches.dataCache
 )
@@ -237,7 +233,7 @@ let diskBytes = await caches.diskUsage
 try await caches.removeAll()
 ```
 
-静图与动图共用内存预算，计入图片 bitmap 和动图 Source 的驻留估算。磁盘预算按缓存数据文件的已观测分配空间计算，
+静图与动图共用 L1，计入图片位图和动画数据的留存估算。磁盘预算按缓存数据文件的已观测分配空间计算，
 不包含临时写入和目录元数据。`diskUsage` 等待此前文件操作完成后取快照，
 没有可用磁盘缓存时返回 `nil`。磁盘配置支持可选的 `timeToLive` / `timeToIdle`，
 默认都不启用。省略 `disk` 时只创建内存缓存；目录应位于应用 Caches 下，
@@ -256,8 +252,7 @@ Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍
 接入工程日志；回调包含读写阶段、请求 URL 和原始错误，可能并发调用，不保证主线程。
 取消和解码失败仍会结束加载，直接调用 Cache 的读写及清理方法仍然抛错。
 
-开发分支中，在 `MainActor` 上为一个 Pipeline 的 L1 创建一份 `ImageMemoryBudget`。
-Pipeline 在构造动画 Renderer 时按需创建帧池，并把它加入同一份预算。
+只用内存时可以在 `MainActor` 上直接装配 `ImageCache(memory:)`。Pipeline 在构造动画 Renderer 时按需创建帧池，并把它加入同一份预算。
 
 ```swift
 import Iris
@@ -337,10 +332,10 @@ for result in results {
 其他图片继续；批次取消会停止排队并取消本批 Consumer，可见请求的共享工作仍保留。
 并发上限作用于当前批次，默认 2，不是整个 Pipeline 的全局上限。
 
-预取会走解码和加工链，按配置预热 Image/Data Cache。开发分支的 L1 可以留存带动画数据的完整 `ImageContainer`，
+预取会走解码和加工链，按配置预热 Image/Data Cache。L1 可以留存带动画数据的完整 `ImageContainer`，
 逐帧解码由播放时的 Reader 完成。结果是否继续驻留由缓存准入和淘汰决定。批次返回值只记录各请求的结果。详见[预取合同](Documentation/Architecture/Prefetching.md)。
 
-## 0.1.0-beta.2 范围
+## 版本范围
 
 首个 beta 已包含 cache-first 加载、网络与解码工作合并、ImageIO 静态图/GIF
 解码、SwiftUI/UIKit 静态展示，以及可选动画播放。
@@ -351,6 +346,8 @@ for result in results {
 - 有序静态图片加工；
 - 有并发上限、可取消的批次图片预取；
 - Data Cache 读写故障报告与容错：读取失败继续走网络，写入失败仍交付图片。
+
+`0.1.0-beta.3` 新增动态 WebP 播放、两端封面的占位与重试，以及按 Pipeline 计费的帧池和自动内存回收。升级入口和兼容性变化见 [v0.1.0-beta.3 发布说明](Documentation/Release/v0.1.0-beta.3.md)。
 
 当前 beta 仍不包含以下能力：
 
