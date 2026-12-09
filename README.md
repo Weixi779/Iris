@@ -6,6 +6,7 @@ Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async
 
 > Iris 目前处于 `0.1.0-beta.2` 阶段。beta 用于外部接入与公开边界验证，后续 beta
 > 仍可能包含 source-breaking 调整。
+> 开发分支的迁移说明与验证进度见 [v0.1.0-beta.3 发布说明](Documentation/Release/v0.1.0-beta.3.md)。
 
 ## 产品
 
@@ -20,6 +21,8 @@ Iris 是一个面向 Swift 6.4 的 Apple 平台网络图片库。它使用 async
 需要播放时再额外依赖 `IrisAnimation`。
 
 ## 要求
+
+以下为开发分支要求。beta.2 的工具链和最低系统见 [版本迁移说明](Documentation/Release/v0.1.0-beta.3.md#从-beta2-迁移)。
 
 - Swift 6.4+（Xcode 27+）
 - iOS 18+
@@ -334,8 +337,8 @@ for result in results {
 其他图片继续；批次取消会停止排队并取消本批 Consumer，可见请求的共享工作仍保留。
 并发上限作用于当前批次，默认 2，不是整个 Pipeline 的全局上限。
 
-预取会走解码和加工链，按配置预热 Image/Data Cache；没有配置缓存时不保证后续复用，
-成功加载也不保证缓存一直驻留。返回值不保留加载得到的图片。详见[预取合同](Documentation/Architecture/Prefetching.md)。
+预取会走解码和加工链，按配置预热 Image/Data Cache。开发分支的 L1 可以留存带动画数据的完整 `ImageContainer`，
+逐帧解码由播放时的 Reader 完成。结果是否继续驻留由缓存准入和淘汰决定。批次返回值只记录各请求的结果。详见[预取合同](Documentation/Architecture/Prefetching.md)。
 
 ## 0.1.0-beta.2 范围
 
