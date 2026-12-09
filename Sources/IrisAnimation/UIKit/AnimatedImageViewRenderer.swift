@@ -73,7 +73,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     }
 
     private let prefetchByteLimit: UInt
-    private let framePool: ImageAnimationFramePool
+    private(set) var framePool: ImageAnimationFramePool
     private let activityImageView: ActivityImageView
     private let activityContext: ActivityContext
 
@@ -87,22 +87,16 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         displayLink != nil
     }
 
+    /// Use the Pipeline that supplies the images to this renderer.
     public convenience init(
-        playsAnimation: Bool = true,
-        prefetchByteLimit: UInt = 16 * 1024 * 1024,
-    ) {
-        self.init(framePool: .shared, playsAnimation: playsAnimation, prefetchByteLimit: prefetchByteLimit)
-    }
-
-    public convenience init(
-        framePool: ImageAnimationFramePool,
+        pipeline: ImagePipeline,
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
         self.init(
             playsAnimation: playsAnimation,
             prefetchByteLimit: prefetchByteLimit,
-            framePool: framePool,
+            framePool: pipeline.animationFramePool,
             activityContext: .platform,
         )
     }
@@ -110,7 +104,7 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
     init(
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
-        framePool: ImageAnimationFramePool = .shared,
+        framePool: ImageAnimationFramePool,
         activityContext: ActivityContext,
     ) {
         self.playsAnimation = playsAnimation
@@ -257,6 +251,15 @@ public final class AnimatedImageViewRenderer: NSObject, ImageViewRendering {
         displayLink?.invalidate()
         displayLink = nil
         displayLinkTarget = nil
+    }
+}
+
+extension AnimatedImageViewRenderer: PipelineImageRendering {
+    package func bind(to pipeline: ImagePipeline) {
+        let pool = pipeline.animationFramePool
+        guard framePool !== pool else { return }
+        reset()
+        framePool = pool
     }
 }
 #endif

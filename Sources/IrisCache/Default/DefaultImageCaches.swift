@@ -10,13 +10,12 @@ import Foundation
 import Iris
 import OSLog
 
-/// Instance-owned LRU caches ready to inject into an image pipeline.
+/// Instance-owned LRU caches ready to inject into one image pipeline.
 ///
 /// Keys preserve the complete resource URL. Memory keys also include the
 /// requested pixel target, display scale and ordered processor identifiers.
-/// Share this instance only across
-/// compatible clients and decoder configurations. Use separate instances and
-/// disk directories for incompatible accounts or resource scopes.
+/// Use separate instances and disk directories for incompatible accounts or
+/// resource scopes.
 public final class DefaultImageCaches: Sendable {
     public struct DiskConfiguration: Sendable {
         /// A dedicated directory owned by one cache instance in one process.
@@ -62,6 +61,20 @@ public final class DefaultImageCaches: Sendable {
         )
     }
 
+    /// Creates caches with an automatically managed image store for one Pipeline.
+    public convenience init(
+        memory: ImageMemoryBudget,
+        disk: DiskConfiguration? = nil,
+        onDiskInitializationFailure: (@Sendable (any Error) -> Void)? = nil,
+    ) async throws {
+        try Task.checkCancellation()
+        try await self.init(
+            imageCache: ImageCache(memory: memory),
+            disk: disk,
+            onDiskInitializationFailure: onDiskInitializationFailure,
+        )
+    }
+
     /// Creates ready-to-use caches. A disk initialization failure is reported
     /// and leaves memory caching available; cancellation still throws.
     ///
@@ -74,14 +87,26 @@ public final class DefaultImageCaches: Sendable {
     /// system log when it is `nil`. This synchronous callback should return
     /// promptly and has no main-thread guarantee. Once initialized, read/write
     /// failure reporting belongs to `ImagePipeline.onDataCacheFailure`.
-    public init(
+    public convenience init(
         memoryByteLimit: Int = 64 * 1024 * 1024,
         disk: DiskConfiguration? = nil,
         onDiskInitializationFailure: (@Sendable (any Error) -> Void)? = nil,
     ) async throws {
         try Task.checkCancellation()
         precondition(memoryByteLimit >= 0, "Memory byte limit must not be negative")
-        imageCache = ImageCache(defaultMemoryByteLimit: memoryByteLimit)
+        try await self.init(
+            imageCache: ImageCache(defaultMemoryByteLimit: memoryByteLimit),
+            disk: disk,
+            onDiskInitializationFailure: onDiskInitializationFailure,
+        )
+    }
+
+    private init(
+        imageCache: ImageCache,
+        disk: DiskConfiguration?,
+        onDiskInitializationFailure: (@Sendable (any Error) -> Void)?,
+    ) async throws {
+        self.imageCache = imageCache
 
         var diskStore: DefaultImageDataStore?
         if let disk {

@@ -87,7 +87,7 @@ final class ImageAnimationPlayer {
     init?(
         container: ImageContainer,
         prefetchByteLimit: UInt,
-        framePool: ImageAnimationFramePool = .shared,
+        framePool: ImageAnimationFramePool,
         onImageChange: @escaping @MainActor (PlatformImage) -> Void,
         onRequiresTicksChange: @escaping @MainActor (Bool) -> Void,
     ) {

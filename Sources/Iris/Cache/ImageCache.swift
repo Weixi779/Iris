@@ -24,10 +24,16 @@ import Foundation
 public final class ImageCache: Sendable {
     private let endpoint: any ImageCacheEndpoint
     package let supportsImmediateRead: Bool
+    let memoryBudget: ImageMemoryBudget?
 
-    package init(endpoint: any ImageCacheEndpoint, supportsImmediateRead: Bool = false) {
+    package init(
+        endpoint: any ImageCacheEndpoint,
+        supportsImmediateRead: Bool = false,
+        memoryBudget: ImageMemoryBudget? = nil,
+    ) {
         self.endpoint = endpoint
         self.supportsImmediateRead = supportsImmediateRead
+        self.memoryBudget = memoryBudget
     }
 
     public func value(for request: ImageRequest) -> ImageContainer? {

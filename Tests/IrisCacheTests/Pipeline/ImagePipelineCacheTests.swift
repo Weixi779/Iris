@@ -13,8 +13,98 @@ import IrisCache
 import IrisTestSupport
 import Testing
 
+#if os(iOS)
+import UIKit
+#endif
+
 @Suite("Image pipeline caching", .timeLimit(.minutes(1)))
 struct ImagePipelineCacheTests {
+    @MainActor
+    @Test("A memory warning clears the image cache and rejects an in-flight fill", arguments: [false, true])
+    func memoryWarningRejectsInFlightFill(customStore: Bool) async throws {
+        let configuration = try ImageMemoryConfiguration()
+        let budget = ImageMemoryBudget(configuration: configuration, isInBackground: false)
+        #if os(iOS)
+        let center = NotificationCenter()
+        budget.observeApplicationNotifications(on: center)
+        #endif
+        let cache: ImageCache
+        if customStore {
+            cache = try ImageCache(memory: budget, keyProvider: URLCacheKeyProvider()) { byteLimit in
+                #expect(byteLimit == 56 * 1024 * 1024)
+                return CacheImageStore()
+            }
+        } else {
+            cache = try ImageCache(memory: budget)
+        }
+
+        let container = try posterContainer()
+        let warmRequest = try cacheRequest(url: URL(string: "https://example.test/warm.png")!)
+        let request = try cacheRequest()
+        cache.insert(container, for: warmRequest)
+        try #require(cache.value(for: warmRequest) != nil)
+
+        let started = CacheCountEvent(expectedCount: 1)
+        let release = CacheSignal()
+        let decoder = CacheDecoder(outcome: .container(container), decodeObserved: started, releaseDecode: release)
+        let pipeline = ImagePipeline(
+            networkClient: CacheClient(data: Data([0x01])),
+            decoders: [decoder],
+            imageCache: cache,
+        )
+        let load = Task { try await pipeline.image(for: request) }
+        defer {
+            load.cancel()
+            release.signal()
+        }
+        try await started.wait()
+
+        #if os(iOS)
+        center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #else
+        budget.handle(.warning)
+        #endif
+        #expect(cache.value(for: warmRequest) == nil)
+        release.signal()
+
+        #expect(try await load.value.image === container.image)
+        #expect(cache.value(for: request) == nil)
+        _ = try await pipeline.image(for: request)
+        #expect(cache.value(for: request)?.image === container.image)
+        #expect(await decoder.decodeCount == 2)
+    }
+
+    #if os(iOS)
+    @MainActor
+    @Test("The image cache keeps its budget and system observation alive until release")
+    func observationLifetimeFollowsCache() throws {
+        let configuration = try ImageMemoryConfiguration()
+        let center = NotificationCenter()
+        var budget: ImageMemoryBudget? = ImageMemoryBudget(configuration: configuration, isInBackground: false)
+        weak var observedBudget = budget
+        try #require(budget).observeApplicationNotifications(on: center)
+        var cache: ImageCache? = try ImageCache(memory: #require(budget))
+
+        budget = nil
+        #expect(observedBudget != nil)
+        let request = try cacheRequest()
+        let container = try posterContainer()
+        cache?.insert(container, for: request)
+        try #require(cache?.value(for: request) != nil)
+
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(cache?.value(for: request) == nil)
+        cache?.insert(container, for: request)
+        #expect(cache?.value(for: request) == nil)
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        cache?.insert(container, for: request)
+        #expect(cache?.value(for: request)?.image === container.image)
+
+        cache = nil
+        #expect(observedBudget == nil)
+    }
+    #endif
+
     @Test("A Memory hit bypasses Data, Client, and Decode")
     func memoryHitBypassesRemainingPipeline() async throws {
         let image = try TestImageFactory.platformImage()

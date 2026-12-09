@@ -23,10 +23,12 @@ final class DefaultImageMemoryStore: ImageStoring {
     }
 
     private let byteLimit: Int
+    private let memory: ImageMemoryBudget?
     private let state = Mutex(State())
 
-    init(byteLimit: Int) {
+    init(byteLimit: Int, memory: ImageMemoryBudget? = nil) {
         self.byteLimit = byteLimit
+        self.memory = memory
     }
 
     func value(for key: ImageCacheKey<String>) -> ImageContainer? {
@@ -38,9 +40,14 @@ final class DefaultImageMemoryStore: ImageStoring {
     }
 
     func insert(_ container: ImageContainer, for key: ImageCacheKey<String>) {
+        insert(container, for: key, generation: memory?.writeGeneration)
+    }
+
+    func insert(_ container: ImageContainer, for key: ImageCacheKey<String>, generation: UInt64?) {
         guard let byteCost = Self.byteCost(of: container),
               byteCost <= byteLimit else { return }
-        let retired = state.withLock { state in
+        let retired = state.withLock { state -> [Entry] in
+            guard memory?.allowsWrite(generation) ?? true else { return [] }
             var retired: [Entry] = []
             if let previous = state.entries.removeValue(forKey: key) {
                 state.usage -= previous.byteCost

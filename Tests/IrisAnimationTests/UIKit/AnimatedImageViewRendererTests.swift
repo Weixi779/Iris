@@ -17,6 +17,8 @@ import UIKit
 @MainActor
 @Suite("UIKit animated image renderer", .timeLimit(.minutes(1)))
 struct AnimatedImageViewRendererTests {
+    private let pipeline = ImagePipeline(networkClient: URLSessionClient())
+
     @Test("Window attachment and scoped activity notifications drive activity")
     func windowActivityRouting() {
         let sceneToken = NSObject()
@@ -32,6 +34,7 @@ struct AnimatedImageViewRendererTests {
         )
         let rootViewController = UIViewController()
         let renderer = AnimatedImageViewRenderer(
+            framePool: pipeline.animationFramePool,
             activityContext: activityContext,
         )
         window.rootViewController = rootViewController
@@ -77,7 +80,7 @@ struct AnimatedImageViewRendererTests {
     @Test("A poster is displayed without creating a platform clock")
     func posterDoesNotCreateDisplayLink() throws {
         let poster = try TestImageFactory.platformImage()
-        let renderer = AnimatedImageViewRenderer()
+        let renderer = AnimatedImageViewRenderer(pipeline: pipeline)
 
         renderer.display(
             ImageContainer(image: poster),
@@ -107,7 +110,7 @@ struct AnimatedImageViewRendererTests {
             joinedWaiters += 1
         }
 
-        let uiKit = AnimatedImageViewRenderer(framePool: pool, prefetchByteLimit: 0)
+        let uiKit = AnimatedImageViewRenderer(prefetchByteLimit: 0, framePool: pool, activityContext: .platform)
         let swiftUI = AnimatedNetworkImageRenderer(framePool: pool, prefetchByteLimit: 0)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
         defer {
@@ -149,7 +152,7 @@ struct AnimatedImageViewRendererTests {
                 frame1,
             ],
         )
-        let renderer = AnimatedImageViewRenderer()
+        let renderer = AnimatedImageViewRenderer(pipeline: pipeline)
         let container = try animatedContainer(
             poster: poster,
             frameReader: frameReader,
@@ -186,7 +189,7 @@ struct AnimatedImageViewRendererTests {
                 frame0,
             ],
         )
-        let renderer = AnimatedImageViewRenderer(playsAnimation: false)
+        let renderer = AnimatedImageViewRenderer(pipeline: pipeline, playsAnimation: false)
         renderer.setActive(true)
 
         renderer.display(
@@ -215,7 +218,7 @@ struct AnimatedImageViewRendererTests {
                 lateFrame,
             ],
         )
-        let renderer = AnimatedImageViewRenderer()
+        let renderer = AnimatedImageViewRenderer(pipeline: pipeline)
 
         renderer.display(
             try animatedContainer(
@@ -250,7 +253,7 @@ struct AnimatedImageViewRendererTests {
         await frameReader.releaseRequests()
 
         weak var weakRenderer: AnimatedImageViewRenderer?
-        var renderer: AnimatedImageViewRenderer? = AnimatedImageViewRenderer()
+        var renderer: AnimatedImageViewRenderer? = AnimatedImageViewRenderer(pipeline: pipeline)
         weakRenderer = renderer
         renderer?.display(
             try animatedContainer(

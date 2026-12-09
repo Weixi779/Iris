@@ -15,6 +15,46 @@ import Testing
 @Suite("Image animation frame pool", .timeLimit(.minutes(1)))
 @MainActor
 struct ImageAnimationFramePoolTests {
+    @Test("Background reclamation clears active and idle frames without interrupting decode delivery")
+    func backgroundClearsFramesAndRejectsInFlightFill() async throws {
+        let frame = try TestImageFactory.platformImage(width: 2)
+        let cost = try #require(frame.rasterByteCount)
+        let configuration = try ImageMemoryConfiguration(total: .bytes(4 * cost), animationFrames: .bytes(4 * cost))
+        let budget = ImageMemoryBudget(configuration: configuration, isInBackground: false)
+        let pool = ImageAnimationFramePool(memory: budget)
+        let immediateReader = ImmediateFrameReader(images: [frame, frame])
+        let idleAnimation = try sharedAnimation(estimatedFrameBytes: cost) { immediateReader }
+        let idle = try #require(pool.join(idleAnimation))
+        _ = try await pool.frame(at: 0, for: idle, using: immediateReader)
+        pool.leave(idle)
+
+        let animation = try sharedAnimation(estimatedFrameBytes: cost) { immediateReader }
+        let active = try #require(pool.join(animation))
+        defer { pool.leave(active) }
+        _ = try await pool.frame(at: 0, for: active, using: immediateReader)
+        #expect(pool.retainedByteCount == 2 * cost)
+
+        let reader = ControlledPlayerFrameReader()
+        let pending = Task { try await pool.frame(at: 1, for: active, using: reader) }
+        await reader.waitForCallCount(1)
+        budget.handle(.didEnterBackground)
+        #expect(pool.retainedByteCount == 0)
+        let background = Task { try await pool.frame(at: 0, for: active, using: reader) }
+        await reader.waitForCallCount(2)
+
+        budget.handle(.willEnterForeground)
+        await reader.succeedNext(at: 1, with: frame)
+        await reader.succeedNext(at: 0, with: frame)
+        #expect(try await pending.value === frame)
+        #expect(try await background.value === frame)
+        #expect(pool.retainedByteCount == 0)
+        #expect(await reader.cancelledIndices.isEmpty)
+
+        _ = try await pool.frame(at: 1, for: active, using: immediateReader)
+        #expect(pool.retainedByteCount == cost)
+        withExtendedLifetime(idleAnimation) {}
+    }
+
     @Test("Another player can use a promoted prefetch after the initiating player leaves")
     func sharesPromotedPrefetch() async throws {
         let poster = try TestImageFactory.platformImage()
@@ -136,7 +176,7 @@ struct ImageAnimationFramePoolTests {
         let image = try TestImageFactory.platformImage(width: 2)
         let cost = try #require(image.rasterByteCount)
         let memory = try ImageMemoryConfiguration(total: .bytes(4 * cost), animationFrames: .bytes(3 * cost))
-        let pool = ImageAnimationFramePool(memoryConfiguration: memory)
+        let pool = ImageAnimationFramePool(byteLimit: memory.animationFrameByteLimit)
         let largeReader = ImmediateFrameReader(images: [image, image, image])
         let smallReader = ImmediateFrameReader(images: [image, image])
         let large = try sharedAnimation(estimatedFrameBytes: cost, frameCount: 3) { largeReader }

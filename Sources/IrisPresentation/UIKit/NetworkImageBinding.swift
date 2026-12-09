@@ -51,7 +51,7 @@ final class NetworkImageBinding {
         renderer: any ImageViewRendering,
     ) {
         self.pipeline = pipeline
-        self.renderer = renderer
+        self.renderer = bindRenderer(renderer, to: pipeline)
     }
 
     isolated deinit {

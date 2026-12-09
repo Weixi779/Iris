@@ -72,6 +72,7 @@ let package = Package(
             dependencies: [
                 "Iris",
                 "IrisAnimation",
+                "IrisCache",
                 "IrisPresentation",
                 "IrisTestSupport",
             ],

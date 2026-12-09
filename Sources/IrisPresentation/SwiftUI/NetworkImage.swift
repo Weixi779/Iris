@@ -22,7 +22,7 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
 
     private let input: NetworkImageInput
     private let pipeline: ImagePipeline
-    private let renderer: Renderer
+    let renderer: Renderer
     private let placeholder: @MainActor () -> AnyView
     private let failure: @MainActor (any Error, (@MainActor () -> Void)?) -> AnyView
     private var resizesImage = false
@@ -101,7 +101,7 @@ public struct NetworkImage<Renderer: NetworkImageRendering>: View {
     ) {
         self.input = input
         self.pipeline = pipeline
-        self.renderer = renderer
+        self.renderer = bindRenderer(renderer, to: pipeline)
         self.placeholder = { AnyView(placeholder()) }
         self.failure = { error, retry in AnyView(failure(error, retry)) }
     }

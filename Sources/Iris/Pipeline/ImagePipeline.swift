@@ -27,6 +27,9 @@ public final class ImagePipeline: Sendable {
     let networkResources = NetworkImageResources()
     private let processCoalescer = KeyedTaskCoalescer<ProcessWorkIdentity, ImageContainer>()
 
+    @MainActor
+    package private(set) lazy var animationFramePool = ImageAnimationFramePool(memory: imageCache?.memoryBudget)
+
     /// Creates a configured Pipeline.
     ///
     /// `decoders` is the complete fallback chain. Iris does not implicitly
@@ -41,6 +44,7 @@ public final class ImagePipeline: Sendable {
     /// authentication or request headers. Incompatible scopes require stable
     /// namespaced keys or distinct physical stores or keyspaces; separate
     /// endpoint instances are not enough.
+    /// A cache configured with an `ImageMemoryBudget` belongs to one Pipeline.
     ///
     /// Data-cache read failures fall back to Network; write failures preserve
     /// the decoded result. Each failed operation is reported once through
@@ -55,6 +59,7 @@ public final class ImagePipeline: Sendable {
         dataCache: ImageDataCache? = nil,
         onDataCacheFailure: (@Sendable (ImageDataCacheFailure) -> Void)? = nil,
     ) {
+        imageCache?.memoryBudget?.bindToPipeline()
         self.networkClient = networkClient
         self.decoders = decoders
         self.imageCache = imageCache

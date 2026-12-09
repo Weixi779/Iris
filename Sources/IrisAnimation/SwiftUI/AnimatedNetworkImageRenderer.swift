@@ -19,16 +19,22 @@ import SwiftUI
 public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
     public var playsAnimation: Bool
     public var prefetchByteLimit: UInt
-    private let framePool: ImageAnimationFramePool
+    private(set) var framePool: ImageAnimationFramePool
 
+    /// Use the Pipeline that supplies the images to this renderer.
     public init(
+        pipeline: ImagePipeline,
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
     ) {
-        self.init(framePool: .shared, playsAnimation: playsAnimation, prefetchByteLimit: prefetchByteLimit)
+        self.init(
+            framePool: pipeline.animationFramePool,
+            playsAnimation: playsAnimation,
+            prefetchByteLimit: prefetchByteLimit,
+        )
     }
 
-    public init(
+    init(
         framePool: ImageAnimationFramePool,
         playsAnimation: Bool = true,
         prefetchByteLimit: UInt = 16 * 1024 * 1024,
@@ -52,6 +58,12 @@ public struct AnimatedNetworkImageRenderer: NetworkImageRendering {
                 framePool: framePool,
             ),
         )
+    }
+}
+
+extension AnimatedNetworkImageRenderer: PipelineImageRendering {
+    package mutating func bind(to pipeline: ImagePipeline) {
+        framePool = pipeline.animationFramePool
     }
 }
 

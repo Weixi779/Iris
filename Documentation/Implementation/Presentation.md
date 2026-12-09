@@ -415,12 +415,12 @@ stateDiagram-v2
 
 ### 共享帧池
 
-UIKit 和 SwiftUI 的 Player 共用 `ImageAnimationFramePool`。内置 GIF 和动态 WebP 以动画实例和帧索引共享同一份已解码图片。自定义 Reader 继续由各自的 Player 调用。
+`ImagePipeline` 按需持有自己的帧池。UIKit 和 SwiftUI 的宿主把动画 Renderer 绑定到实际加载图片的 Pipeline。内置 GIF 和动态 WebP 按动画实例和帧索引共享已解码图片，自定义 Reader 继续由各自的 Player 调用。
 
 - 帧池借用发起者的 Reader 解码。后续等待者加入同一任务，各自可以取消等待。最后一个等待者离开时取消底层任务，迟到结果由执行身份校验丢弃；
-- Player 开始播放或恢复时加入，暂停、离屏、结束或停止时离开。最后一个活跃 Player 离开时释放该动画在池内的成品帧，已经显示的图片可以继续由 Player 和视图持有；
-- 帧池默认保留至多 8 MiB 的成品帧。整组帧估算可放入预算时才保留播放过程中解出的帧，入池按位图的实际行字节数和高度计费，跨动画按 LRU 淘汰。解码结果即使没有入池也会交付给正式需求；
-- 8 MiB 只计帧池持有的位图。一级缓存仍按 64 MiB 管理即时图片、编码数据和元数据。Player 持有的池外位图以及解码临时分配另占用运行时内存。
+- Player 开始播放或恢复时加入，暂停、离屏、结束或停止时离开。最后一个活跃 Player 离开时取消在途解码，已解码的帧组仍可留在预算内；
+- 帧池默认保留至多 8 MiB 的成品帧。按整组估算从小到大分配，入池按实际位图字节计费。空间不足时按组淘汰，优先淘汰离屏组，同类先淘汰较大的组。解码结果即使没有入池也会交付给正式需求；
+- `ImageMemoryBudget` 默认将该 Pipeline 的 64 MiB 分给 L1 和帧池，分别为 56 MiB 和 8 MiB。系统回收作用于两份缓存，Player 持有的画面和单帧预取仍属于播放开销。
 
 ### 播放失败
 
@@ -466,6 +466,9 @@ Reduce Motion 是业务可以使用的环境信号，不是 Iris 对所有动画
 ## 文件结构
 
 ```text
+Sources/Iris/Cache/
+└── ImageAnimationFramePool.swift
+
 Sources/IrisPresentation/
 ├── PresentationLoadIdentity.swift
 ├── UIKit/
@@ -479,7 +482,6 @@ Sources/IrisPresentation/
 
 Sources/IrisAnimation/
 ├── Animation/
-│   ├── ImageAnimationFramePool.swift
 │   ├── ImageAnimationTimeline.swift
 │   └── ImageAnimationPlayer.swift
 ├── UIKit/

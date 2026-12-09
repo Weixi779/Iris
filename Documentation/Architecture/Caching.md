@@ -14,13 +14,15 @@
 
 `DefaultImageCaches` 位于 `IrisCache`，持有同步 `imageCache` 和可选的异步 `dataCache`，并提供 `diskUsage` 与 `removeAll()`。内存 LRU、磁盘索引、文件系统边界与恢复由 Iris 自己实现，不引入外部包依赖。Latte 仅作为设计参考。
 
-- 静图和动图共用 64 MiB 默认内存预算与同一套 LRU。按插入时的位图及动画估算成本计费，成本未知、超限或零预算时跳过准入。预算覆盖缓存记账成本。
+- 独立 L1 默认 64 MiB，静图和动图共用 LRU。按插入时的位图及动画估算成本计费，成本未知、超限或零预算时跳过准入。预算覆盖缓存记账成本。
 - 磁盘由调用方显式提供独占目录，默认软预算 256 MiB；占用超过 95% 时按 LRU 清理到 90%。按临时文件的实际分配成本检查准入，超大候选不会替换旧值；临时分配和失败后的残留占用可能超过预算。
 - TTL 从最近一次成功写入计时，TTI 从最近一次成功读写计时，二者均可选，默认关闭。配置跟随实例；启动、读取和写入时按需清理，不添加定时器或应用生命周期监听。
 - Data Key 是完整 URL 的 UTF-8，以 SHA-256 派生文件名；Image Key 继续追加 pixel target、display scale 与有序 Processor identifiers。不兼容的账号、Client 或解码配置由不同缓存实例和目录隔离。
 - 构造函数等待磁盘启动恢复完成；失败时调用 `onDiskInitializationFailure` 或写系统日志，然后提供只有内存的组合。任务取消仍抛出，不伪装成初始化成功。
 - `diskUsage` 等待此前 Store 操作，返回磁盘索引记录的 resident 文件分配空间；不含 marker、目录和临时文件，没有初始化成功的磁盘 Store 时返回 `nil`。它是最近观测值，不是实时目录扫描；恢复失败时保留最后一份观测。
 - `removeAll()` 先清内存，再等待磁盘清理；失败向调用者抛出，已完成的清理不回滚，也不取消在途加载。直接访问两个 facade 的管理 API 同样保留原始错误。
+
+`ImageMemoryBudget` 属于一个 `ImagePipeline`，默认把 64 MiB 分为 56 MiB 的 L1 和 8 MiB 的帧池。调用方把预算传给 L1，Pipeline 按需创建帧池并自动加入预算。预算弱引用两份缓存，在自己的生命周期内自动监听系统信号。内存告警回收两份缓存的留存，应用级退后台还会暂停新留存。清理会使旧的写入资格失效，帧池和 L1 在实际插入时检查资格，在途工作继续向等待者交付。通过 `ImageCache(memory:keyProvider:makeStore:)` 装配的自定义 Store 参与同一次回收，负责执行自己的额度和同步清空。磁盘存取与当前显示帧的生命周期独立于内存回收。
 
 缓存目录由一个实例在一个进程内独占。目录标记证明文件归属，不是跨实例或跨进程的运行锁；不要把同一路径交给两个正在使用的组合，也不要与业务持久资源混用。
 
@@ -61,7 +63,7 @@ Store 是已知完整 Key 后的 keyed mechanism：它拥有状态、并发安�
 
 `ImageCache` 与 `ImageDataCache` 是 `Iris` 暴露的、request-facing `final class` facade。`IrisCache` 的构造 API 把 Key Provider、Store 与 Iris 的 package-only endpoint/access 规则绑定为一个 scope；配置完成的 facade 可以被 Pipeline 和调用方同时持有并独立读写。首版不再增加可替换整套 facade 语义的高层 Cache protocol；变化边界保留在 Key Provider 与 Store。
 
-一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Client / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Client 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。把同一 endpoint 交给多个 Pipeline，就是组合者对上述兼容性的追认；仅创建不同 endpoint 只隔离进程内 Work Identity，不能隔离共享 Store 中的相同物理 Key。
+一个 `ImageCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 final-result compatibility domain。相同 Image Key 必须在 Decoder 链、解码配置、有序 Processor 语义以及 Client / 账号 / 资源 scope 上都代表可互换的最终图片。Image Cache 查询发生在 Client 准备 Token、Header、签名或其他认证上下文之前，因此 Network Request Identity 不能保护错误的图片 keyspace。若同一 URL 在不同 scope 下可能产生不同最终图片，必须使用带稳定 scope namespace 的 Resource Key 或独立物理 Store/keyspace。各 Pipeline 独立装配缓存；不同 endpoint 仍可能指向相同物理 Key，隔离由 Store 或 Key Provider 保证。
 
 一个 `ImageDataCache` endpoint 与其 backing Store 的逻辑 keyspace 共同构成 encoded-resource compatibility domain。Data Cache 查询发生在 Client 准备 Token、Header、签名或其他认证上下文之前；共享 endpoint 或物理 keyspace 表示相同 Data Key 对相关 Client 与账号 scope 都对应可互换的 encoded bytes。若同一 URL 在不同 scope 下可能返回不同 bytes，必须使用稳定 namespaced Data Key 或不同 Store；创建不同 endpoint 只隔离 Work Identity，不能隔离相同物理 Key。
 

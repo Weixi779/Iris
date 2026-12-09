@@ -6,14 +6,10 @@
 //  Copyright © 2026 Iris. All rights reserved.
 //
 
-import Iris
-
 @MainActor
-public final class ImageAnimationFramePool {
-    static let shared = ImageAnimationFramePool()
-
+package final class ImageAnimationFramePool {
     /// One generation of active players for an animation instance.
-    final class Playback {
+    package final class Playback {
         fileprivate let tasks = InFlightTasks<Int, PlatformImage>()
         fileprivate var identity: ImageAnimationIdentityToken?
         fileprivate var retainsFrames = false
@@ -60,29 +56,27 @@ public final class ImageAnimationFramePool {
     }
 
     private let byteLimit: Int
+    private let memory: ImageMemoryBudget?
     private let onWaiterRegistered: (() -> Void)?
     private var playbacks: [ObjectIdentifier: Playback] = [:]
     private var retainedAnimations: [ObjectIdentifier: RetainedAnimation] = [:]
     private var idleAnimations: Set<ObjectIdentifier> = []
     private var nextPlaybackOrder = 0
-    private(set) var retainedByteCount = 0
+    package private(set) var retainedByteCount = 0
 
-    /// Share a pool across renderers to coalesce their requests for the same frame.
-    /// A zero frame share keeps coalescing enabled and disables frame retention.
-    public convenience init(memoryConfiguration: ImageMemoryConfiguration) {
-        self.init(byteLimit: memoryConfiguration.animationFrameByteLimit)
-    }
-
-    init(
+    package init(
         byteLimit: Int = 8 * 1024 * 1024,
+        memory: ImageMemoryBudget? = nil,
         onWaiterRegistered: (() -> Void)? = nil,
     ) {
         precondition(byteLimit >= 0)
-        self.byteLimit = byteLimit
+        self.byteLimit = memory?.configuration.animationFrameByteLimit ?? byteLimit
+        self.memory = memory
         self.onWaiterRegistered = onWaiterRegistered
+        memory?.attachFramePool(self)
     }
 
-    func join(_ animation: ImageAnimation) -> Playback? {
+    package func join(_ animation: ImageAnimation) -> Playback? {
         guard animation.sharesDecodedFrames else { return nil }
         discardExpiredAnimations()
         let identity = animation.instanceIdentity
@@ -109,7 +103,7 @@ public final class ImageAnimationFramePool {
         return playback
     }
 
-    func leave(_ playback: Playback) {
+    package func leave(_ playback: Playback) {
         playback.playerCount -= 1
         guard playback.playerCount == 0, let identity = playback.identity else { return }
 
@@ -123,7 +117,7 @@ public final class ImageAnimationFramePool {
         selectActiveAnimations()
     }
 
-    func frame(
+    package func frame(
         at index: Int,
         for playback: Playback?,
         using reader: any ImageFrameReader,
@@ -138,8 +132,14 @@ public final class ImageAnimationFramePool {
         }
 
         let waiter = playback.tasks.join(index) { execution in
-            Task {
-                await decodeFrame(at: index, using: reader, playback: playback, execution: execution)
+            Task { [generation = memory?.writeGeneration] in
+                await decodeFrame(
+                    at: index,
+                    using: reader,
+                    playback: playback,
+                    execution: execution,
+                    generation: generation,
+                )
             }
         }
         defer { playback.tasks.leave(waiter, for: index) }
@@ -152,6 +152,7 @@ public final class ImageAnimationFramePool {
         using reader: any ImageFrameReader,
         playback: Playback,
         execution: InFlightTasks<Int, PlatformImage>.Execution,
+        generation: UInt64?,
     ) async {
         let result: Result<PlatformImage, any Error>
         do {
@@ -163,6 +164,7 @@ public final class ImageAnimationFramePool {
 
         guard playback.tasks.finish(execution, for: index, with: result),
               byteLimit > 0,
+              memory?.allowsWrite(generation) ?? true,
               let identity = playback.identity,
               playback.frameByteCounts.indices.contains(index),
               case let .success(frame) = result,
@@ -252,5 +254,13 @@ public final class ImageAnimationFramePool {
         guard let retained = retainedAnimations.removeValue(forKey: identity) else { return }
         retainedByteCount -= retained.frames.values.reduce(0) { $0 + $1.byteCount }
         idleAnimations.remove(identity)
+    }
+}
+
+extension ImageAnimationFramePool: ImageMemoryCacheParticipant {
+    package func removeAllCachedImages() {
+        retainedAnimations.removeAll()
+        idleAnimations.removeAll()
+        retainedByteCount = 0
     }
 }

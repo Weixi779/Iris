@@ -282,6 +282,7 @@ private struct PlayerFixture {
                 animation: animation,
             ),
             prefetchByteLimit: prefetchByteLimit,
+            framePool: ImageAnimationFramePool(),
             onImageChange: { image in
                 recorder.record(image)
             },

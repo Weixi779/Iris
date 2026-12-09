@@ -117,7 +117,7 @@ display scale，将它解析为最大输出像素边界。
 
 ### 80 pt 封面（开发分支）
 
-固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP。
+固定尺寸封面可以使用同一个入口展示静图、GIF 和动态 WebP。将应用在 [Cache](#cache) 一节装配的 Pipeline 传给封面。
 
 ```swift
 import Foundation
@@ -126,18 +126,17 @@ import IrisAnimation
 import IrisPresentation
 import SwiftUI
 
-private let coverPipeline = ImagePipeline(networkClient: URLSessionClient())
-
 struct AnimatedRemoteCover: View {
     let imageURL: URL?
+    let pipeline: ImagePipeline
 
     var body: some View {
         let size = CGSize(width: 80, height: 80)
         NetworkImage(
             imageURL,
             target: size,
-            pipeline: coverPipeline,
-            renderer: AnimatedNetworkImageRenderer()
+            pipeline: pipeline,
+            renderer: AnimatedNetworkImageRenderer(pipeline: pipeline)
         ) {
             Image(systemName: "photo")
                 .accessibilityHidden(true)
@@ -175,30 +174,31 @@ import IrisAnimation
 import IrisPresentation
 import UIKit
 
-let coverPipeline = ImagePipeline(networkClient: URLSessionClient())
+@MainActor
+func makeCover(pipeline: ImagePipeline) -> NetworkImageView {
+    let renderer = AnimatedImageViewRenderer(pipeline: pipeline)
+    let placeholder = UIImageView(image: UIImage(systemName: "photo"))
+    placeholder.contentMode = .center
 
-let renderer = AnimatedImageViewRenderer()
-
-let placeholder = UIImageView(image: UIImage(systemName: "photo"))
-placeholder.contentMode = .center
-
-let cover = NetworkImageView(
-    pipeline: coverPipeline,
-    renderer: renderer,
-    placeholderView: placeholder
-) { _, retry in
-    if let retry {
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = "重试"
-        return UIButton(configuration: configuration, primaryAction: UIAction { _ in retry() })
+    let cover = NetworkImageView(
+        pipeline: pipeline,
+        renderer: renderer,
+        placeholderView: placeholder
+    ) { _, retry in
+        if let retry {
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = "重试"
+            return UIButton(configuration: configuration, primaryAction: UIAction { _ in retry() })
+        }
+        let label = UILabel()
+        label.text = "封面不可用"
+        label.textAlignment = .center
+        return label
     }
-    let label = UILabel()
-    label.text = "封面不可用"
-    label.textAlignment = .center
-    return label
+    cover.contentMode = .scaleAspectFill
+    cover.clipsToBounds = true
+    return cover
 }
-cover.contentMode = .scaleAspectFill
-cover.clipsToBounds = true
 ```
 
 在 `willDisplay` 用当前 item 的 URL 调 `cover.setImage(with:target:)`，`target` 为 80 × 80 pt。
@@ -253,8 +253,8 @@ Pipeline 加载时，Data Cache 读取失败会继续走网络，写入失败仍
 接入工程日志；回调包含读写阶段、请求 URL 和原始错误，可能并发调用，不保证主线程。
 取消和解码失败仍会结束加载，直接调用 Cache 的读写及清理方法仍然抛错。
 
-开发分支中，应用可以用 `ImageMemoryConfiguration` 统一分配一级缓存和动图帧池的预算。
-在应用装配时创建一份配置、一个缓存实例和一个帧池，UIKit 和 SwiftUI 共用该帧池。
+开发分支中，在 `MainActor` 上为一个 Pipeline 的 L1 创建一份 `ImageMemoryBudget`。
+Pipeline 在构造动画 Renderer 时按需创建帧池，并把它加入同一份预算。
 
 ```swift
 import Iris
@@ -262,20 +262,26 @@ import IrisAnimation
 import IrisCache
 
 let mib = 1024 * 1024
-let memory = try ImageMemoryConfiguration(
+let configuration = try ImageMemoryConfiguration(
     total: .bytes(64 * mib),
     animationFrames: .fractionOfTotal(0.125)
 )
-let caches = try await DefaultImageCaches(memoryConfiguration: memory)
-let pipeline = ImagePipeline(networkClient: URLSessionClient(), imageCache: caches.imageCache)
+let budget = ImageMemoryBudget(configuration: configuration)
+let cache = try ImageCache(memory: budget)
+let pipeline = ImagePipeline(networkClient: URLSessionClient(), imageCache: cache)
 
-// 在 MainActor 上装配 renderer。每个 UIKit 图片视图使用自己的 renderer。
-let framePool = ImageAnimationFramePool(memoryConfiguration: memory)
-let uiKitRenderer = AnimatedImageViewRenderer(framePool: framePool)
-let swiftUIRenderer = AnimatedNetworkImageRenderer(framePool: framePool)
+// 每个 UIKit 图片视图使用自己的 renderer。
+let uiKitRenderer = AnimatedImageViewRenderer(pipeline: pipeline)
+let swiftUIRenderer = AnimatedNetworkImageRenderer(pipeline: pipeline)
 ```
 
-默认总额为 64 MiB，一级缓存分到 56 MiB，动图帧池分到 8 MiB。
+这套受管配置默认总额为 64 MiB，一级缓存分到 56 MiB，动图帧池分到 8 MiB。
+UIKit 和 SwiftUI 复用同一个 `ImagePipeline` 时共用这份帧池，每个 Pipeline 单独计费。预算在存活期间自动订阅系统信号。
+收到内存告警时清空两份内存缓存。支持 UIKit 的应用进入后台时也会清理，并暂停留存直到回到前台。
+在途结果仍可交付，清理前开始或暂停留存期间开始的工作跳过回填。
+需要磁盘缓存时用 `DefaultImageCaches(memory:disk:)` 装配，系统信号只影响内存。
+自定义 Store 可以用 `ImageCache(memory:keyProvider:makeStore:)` 参与，按传入的 L1 额度计费并同步清空自己的键空间。
+
 `total` 也支持 `.physicalMemoryFraction(0.015, maximumBytes: 128 * mib)`，先计算并限制总额，再分配给两个缓存。
 `animationFrames` 支持 `.bytes(...)`。设为 `.bytes(0)` 时，帧池仍合并同帧解码，完成的帧不留在池内。
 一级缓存沿用 LRU。帧池对活跃动图按整套帧的估算大小从小到大分配预算，逐帧留存入选动图在播放过程中解出的帧。
@@ -351,7 +357,7 @@ for result in results {
 - 视频加载与播放。
 
 动画播放不会自动采用 Reduce Motion 策略；应用可以通过
-`AnimatedNetworkImageRenderer(playsAnimation:)` 自行决定是否播放。
+`AnimatedNetworkImageRenderer(pipeline:playsAnimation:)` 自行决定是否播放。
 
 这些能力只会在出现真实 Consumer 后重新评估。
 
